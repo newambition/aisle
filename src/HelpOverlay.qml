@@ -13,13 +13,15 @@ Rectangle {
     readonly property var groups: [
         { title: qsTr("Find"), keys: [
             ["/", qsTr("Search")],
-            ["Esc", qsTr("Leave search, or clear it")],
+            ["Esc", qsTr("Leave search, or clear the search, then the filters")],
             ["↑ ↓  J K", qsTr("Move through the list")],
             ["PgUp PgDn  Home End", qsTr("Move a page, or to either end")],
             ["1  2  3", qsTr("Browse, Installed, Updates")],
             ["Ctrl+Tab", qsTr("Next tab")],
             ["[  ]", qsTr("Previous or next category")],
-            ["A", qsTr("Turn the AUR on or off")] ] },
+            ["A", qsTr("Turn the AUR on or off")],
+            ["F", qsTr("Filter by source: Arch, Omarchy or AUR")],
+            ["Shift+F", qsTr("Filter by status: installed, not installed, has an update, marked")] ] },
         { title: qsTr("Choose"), keys: [
             ["Space", qsTr("Mark to install or remove")],
             ["S", qsTr("Pick another source")],

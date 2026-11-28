@@ -182,6 +182,8 @@ Backend::Backend(const Options &options, QObject *parent)
                 m_catalog.mergeAur(aurInfo);
                 m_updateRow = std::clamp(m_updateRow, 0, std::max(0, updateCount() - 1));
                 emit updatesChanged();
+                if (m_filter.state == "updates")
+                    refilter();
                 m_model.touch();
                 rebuildSelected();
             });
@@ -289,6 +291,14 @@ void Backend::rebuildCatalog() {
 
 void Backend::refilter() {
     m_model.setFilter(m_filter);
+    QVariantMap counts;
+    const QHash<QString, int> raw = m_model.categoryCounts();
+    for (auto it = raw.cbegin(); it != raw.cend(); ++it)
+        counts.insert(it.key(), it.value());
+    if (counts != m_counts) {
+        m_counts = counts;
+        emit countsChanged();
+    }
     int row = -1;
     if (!m_selectedId.isEmpty())
         row = m_model.rowOf(m_catalog.findListing(m_selectedId));
@@ -359,6 +369,42 @@ void Backend::setAurEnabled(bool enabled) {
         searchAur();
 }
 
+void Backend::setSourceFilter(const QString &source) {
+    if (source == m_filter.source || !ListingModel::sourceFilters().contains(source))
+        return;
+    m_filter.source = source;
+    emit filtersChanged();
+    refilter();
+}
+
+void Backend::setStateFilter(const QString &state) {
+    if (state == m_filter.state || !ListingModel::stateFilters().contains(state))
+        return;
+    m_filter.state = state;
+    emit filtersChanged();
+    refilter();
+}
+
+void Backend::cycleSourceFilter(int delta) {
+    const QStringList all = ListingModel::sourceFilters();
+    setSourceFilter(all[(all.indexOf(m_filter.source) + delta + all.size()) % all.size()]);
+}
+
+void Backend::cycleStateFilter(int delta) {
+    const QStringList all = ListingModel::stateFilters();
+    setStateFilter(all[(all.indexOf(m_filter.state) + delta + all.size()) % all.size()]);
+}
+
+bool Backend::clearFilters() {
+    if (m_filter.source.isEmpty() && m_filter.state.isEmpty())
+        return false;
+    m_filter.source.clear();
+    m_filter.state.clear();
+    emit filtersChanged();
+    refilter();
+    return true;
+}
+
 void Backend::searchAur() {
     const QString term = m_filter.query.trimmed();
     if (!m_filter.aur || term.size() < 2)
@@ -423,6 +469,10 @@ int Backend::chosenPackage(int li) const {
     for (const int p : visible)
         if (queueKey(m_catalog.packages()[p].name, m_catalog.packages()[p].source) == choice)
             return p;
+    if (!m_filter.source.isEmpty())
+        for (const int p : visible)
+            if (sourceKey(m_catalog.packages()[p].source) == m_filter.source)
+                return p;
     for (const int p : visible)
         if (m_catalog.packages()[p].installed)
             return p;
@@ -581,6 +631,9 @@ void Backend::resolveDependencies(const QString &root, const QStringList &names,
 }
 
 void Backend::queueChangedInternal() {
+    // Marks decide the Marked filter's rows and counts.
+    if (m_filter.state == "queued")
+        refilter();
     m_model.touch();
     rebuildSelected();
     emit queueChanged();

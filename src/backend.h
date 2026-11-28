@@ -50,6 +50,11 @@ class Backend : public QObject {
     Q_PROPERTY(QString category READ category WRITE setCategory NOTIFY categoryChanged)
     Q_PROPERTY(QStringList categories READ categories CONSTANT)
     Q_PROPERTY(bool aurEnabled READ aurEnabled WRITE setAurEnabled NOTIFY aurEnabledChanged)
+    Q_PROPERTY(QString sourceFilter READ sourceFilter WRITE setSourceFilter NOTIFY filtersChanged)
+    Q_PROPERTY(QString stateFilter READ stateFilter WRITE setStateFilter NOTIFY filtersChanged)
+    Q_PROPERTY(QStringList sourceFilters READ sourceFilters CONSTANT)
+    Q_PROPERTY(QStringList stateFilters READ stateFilters CONSTANT)
+    Q_PROPERTY(QVariantMap counts READ counts NOTIFY countsChanged)
     Q_PROPERTY(bool aurBusy READ aurBusy NOTIFY aurStateChanged)
     Q_PROPERTY(QString aurError READ aurError NOTIFY aurStateChanged)
     Q_PROPERTY(int currentRow READ currentRow WRITE setCurrentRow NOTIFY selectedChanged)
@@ -101,6 +106,14 @@ public:
     QStringList categories() const;
     bool aurEnabled() const { return m_filter.aur; }
     void setAurEnabled(bool enabled);
+    QString sourceFilter() const { return m_filter.source; }
+    void setSourceFilter(const QString &source);
+    QString stateFilter() const { return m_filter.state; }
+    void setStateFilter(const QString &state);
+    QStringList sourceFilters() const { return ListingModel::sourceFilters(); }
+    QStringList stateFilters() const { return ListingModel::stateFilters(); }
+    // Listings per category id under the current filters, and "@installed".
+    QVariantMap counts() const { return m_counts; }
     bool aurBusy() const { return m_aurBusy; }
     QString aurError() const { return m_aurError; }
 
@@ -131,6 +144,11 @@ public:
 
     // The selected app: Space marks its chosen package for install (or
     // removal, when it's installed); S picks another source.
+    // F and Shift+F step through the filters; Esc clears them.
+    Q_INVOKABLE void cycleSourceFilter(int delta = 1);
+    Q_INVOKABLE void cycleStateFilter(int delta = 1);
+    Q_INVOKABLE bool clearFilters();
+
     Q_INVOKABLE bool toggleSelected();
     Q_INVOKABLE void cycleSource(int delta = 1);
     Q_INVOKABLE void choosePackage(int index);
@@ -169,6 +187,8 @@ signals:
     void queryChanged();
     void categoryChanged();
     void aurEnabledChanged();
+    void filtersChanged();
+    void countsChanged();
     void aurStateChanged();
     void selectedChanged();
     void queueChanged();
@@ -213,6 +233,7 @@ private:
     QString m_selectedId;
     QHash<QString, QString> m_choice; // listing id -> "source:name"
     QVariantMap m_selected;
+    QVariantMap m_counts;
 
     AurClient m_aurSearch, m_aurInfo, m_aurReview;
     QTimer m_aurDebounce;

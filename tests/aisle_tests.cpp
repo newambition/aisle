@@ -246,6 +246,112 @@ private slots:
         QVERIFY(apps[0].description.contains("painting program"));
     }
 
+    void listingModelFiltersBySourceAndStatus() {
+        Catalog c;
+        c.build(syncLine("extra", "gimp", "3.0-1", "Images") + syncLine("omarchy", "walker", "1-1", "Launcher") +
+                    syncLine("extra", "krita", "5-1", "Paint"),
+                localLine("gimp", "3.0-1") + localLine("vopono-bin", "1-1"), {"omarchy", "extra"},
+                {app("org.gimp.GIMP", "GIMP", {"gimp"}), app("org.kde.krita", "Krita", {"krita"}),
+                 app("walker", "Walker", {"walker"}, {"Utility"})});
+        ListingModel m;
+        m.setCatalog(&c);
+        m.queuedState = [&](int li) { return c.listings()[li].name == "Krita" ? QString("install") : QString(); };
+        m.hasUpdate = [&](int li) { return c.listings()[li].name == "GIMP"; };
+        ListingModel::Filter f;
+        f.category = "all";
+        auto names = [&] {
+            QStringList out;
+            for (int i = 0; i < m.count(); ++i)
+                out << m.data(m.index(i), ListingModel::NameRole).toString();
+            out.sort();
+            return out;
+        };
+
+        f.source = "omarchy";
+        m.setFilter(f);
+        QCOMPARE(names(), QStringList{"Walker"});
+        f.source = "aur"; // the installed AUR package shows even with the AUR off
+        m.setFilter(f);
+        QCOMPARE(names(), QStringList{"vopono-bin"});
+        f.source.clear();
+        f.state = "installed";
+        m.setFilter(f);
+        QCOMPARE(names(), (QStringList{"GIMP", "vopono-bin"}));
+        QCOMPARE(m.installedCount(), 2);
+        f.state = "available";
+        m.setFilter(f);
+        QCOMPARE(names(), (QStringList{"Krita", "Walker"}));
+        f.state = "updates";
+        m.setFilter(f);
+        QCOMPARE(names(), QStringList{"GIMP"});
+        f.state = "queued";
+        m.setFilter(f);
+        QCOMPARE(names(), QStringList{"Krita"});
+
+        f.state.clear();
+        m.setFilter(f);
+        const QHash<QString, int> counts = m.categoryCounts();
+        QCOMPARE(counts.value("all"), 4);
+        QCOMPARE(counts.value("apps"), 3);
+        QCOMPARE(counts.value("graphics"), 2);
+        QCOMPARE(counts.value("utilities"), 1);
+        QCOMPARE(counts.value("omarchy"), 1);
+        QCOMPARE(counts.value("@installed"), 2);
+        f.source = "omarchy"; // counts follow the filters, @installed doesn't
+        m.setFilter(f);
+        QCOMPARE(m.categoryCounts().value("graphics"), 0);
+        QCOMPARE(m.categoryCounts().value("@installed"), 2);
+    }
+
+    void listingModelReportsTheTotalPastTheSearchCap() {
+        QByteArray sync;
+        for (int i = 0; i < ListingModel::SearchCap + 20; ++i)
+            sync += syncLine("extra", QString("lib-thing-%1").arg(i), "1-1", "A thing");
+        Catalog c;
+        c.build(sync, {}, {"extra"}, {});
+        ListingModel m;
+        m.setCatalog(&c);
+        ListingModel::Filter f;
+        f.query = "thing";
+        m.setFilter(f);
+        QCOMPARE(m.count(), ListingModel::SearchCap);
+        QCOMPARE(m.total(), ListingModel::SearchCap + 20);
+    }
+
+    void backendCyclesAndClearsFilters() {
+        QTemporaryDir dir;
+        Backend::Options o;
+        o.readSystem = false;
+        o.stateDirectory = dir.path() + "/state";
+        o.runtimeDirectory = dir.path() + "/run";
+        o.settingsPath = dir.path() + "/aisle.conf";
+        Backend backend(o);
+        backend.loadSnapshot(snapshot(syncLine("extra", "firefox", "158-1", "Browser"), {}),
+                             {app("org.mozilla.firefox", "Firefox", {"firefox"}, {"Network"})});
+        Package bin;
+        bin.name = "firefox-bin";
+        bin.source = Source::Aur;
+        const_cast<Catalog &>(backend.catalog()).mergeAur({bin});
+        backend.setAurEnabled(true);
+        QSignalSpy changed(&backend, &Backend::filtersChanged);
+        backend.cycleSourceFilter(1);
+        QCOMPARE(backend.sourceFilter(), QString("repo"));
+        backend.cycleSourceFilter(-2);
+        QCOMPARE(backend.sourceFilter(), QString("aur"));
+        // With the AUR filter on, the details offer the AUR package first.
+        backend.selectListing("org.mozilla.firefox");
+        const QVariantMap selected = backend.selected();
+        const QVariantMap chosen = selected.value("packages").toList().at(selected.value("chosen").toInt()).toMap();
+        QCOMPARE(chosen.value("name").toString(), QString("firefox-bin"));
+        backend.cycleStateFilter(1);
+        QCOMPARE(backend.stateFilter(), QString("installed"));
+        QCOMPARE(backend.counts().value("internet").toInt(), 0);
+        QVERIFY(backend.clearFilters());
+        QVERIFY(!backend.clearFilters());
+        QCOMPARE(backend.counts().value("internet").toInt(), 1);
+        QCOMPARE(changed.count(), 4);
+    }
+
     // --- AUR ----------------------------------------------------------------
     void aurParsesRpcResults() {
         const QByteArray json = "{\"resultcount\":1,\"type\":\"multiinfo\",\"version\":5,\"results\":[{\"Name\":\"yay-bin\",\n"

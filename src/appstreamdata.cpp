@@ -112,8 +112,11 @@ QVector<AppData> loadAppStream(const QString &locale, const QString &extraDirect
             }
             if (source.isEmpty())
                 source = thumbnail;
-            if (source.isEmpty())
+            // The catalogue has the odd unfilled template instead of a URL.
+            if (!source.startsWith("https://") && !source.startsWith("http://"))
                 continue;
+            if (!thumbnail.startsWith("https://") && !thumbnail.startsWith("http://"))
+                thumbnail = source;
             app.screenshots << source;
             app.thumbnails << (thumbnail.isEmpty() ? source : thumbnail);
             if (app.screenshots.size() >= 6)

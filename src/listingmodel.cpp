@@ -42,41 +42,96 @@ void ListingModel::setFilter(const Filter &filter) {
     refresh();
 }
 
-bool ListingModel::matchesTab(const Listing &l) const {
-    const auto &packages = m_catalog->packages();
-    bool anyVisible = false, explicitInstalled = false, omarchy = false;
-    for (const int p : l.packages) {
-        const Package &pkg = packages[p];
-        anyVisible |= visible(pkg, m_filter.aur);
-        explicitInstalled |= pkg.installed && pkg.explicitInstall;
-        omarchy |= pkg.source == Source::Omarchy;
+ListingModel::Facts ListingModel::facts(int li) const {
+    Facts f;
+    for (const int p : m_catalog->listings()[li].packages) {
+        const Package &pkg = m_catalog->packages()[p];
+        if (!visible(pkg, m_filter.aur))
+            continue;
+        f.visible = true;
+        f.installed |= pkg.installed;
+        f.explicitInstalled |= pkg.installed && pkg.explicitInstall;
+        f.omarchy |= pkg.source == Source::Omarchy;
+        f.source |= m_filter.source.isEmpty() || sourceKey(pkg.source) == m_filter.source;
     }
-    if (!anyVisible)
+    return f;
+}
+
+bool ListingModel::passesState(int li, const Facts &f) const {
+    const QString &state = m_filter.state;
+    if (state.isEmpty())
+        return true;
+    if (state == "installed")
+        return f.installed;
+    if (state == "available")
+        return !f.installed;
+    if (state == "updates")
+        return hasUpdate && hasUpdate(li);
+    if (state == "queued")
+        return queuedState && !queuedState(li).isEmpty();
+    return true;
+}
+
+bool ListingModel::matches(int li) const {
+    const Listing &l = m_catalog->listings()[li];
+    const Facts f = facts(li);
+    if (!f.visible || !f.source || !passesState(li, f))
         return false;
     if (m_filter.tab == "installed")
-        return explicitInstalled;
+        return f.explicitInstalled;
     // A search looks through everything, whatever the category.
     if (!m_filter.query.trimmed().isEmpty())
         return true;
     if (m_filter.category == "all")
         return true;
     if (m_filter.category == "omarchy")
-        return omarchy;
+        return f.omarchy;
     if (m_filter.category == "apps")
         return l.rich;
     return l.rich && Catalog::categoryOf(l.categories) == m_filter.category;
 }
 
+QHash<QString, int> ListingModel::categoryCounts() const {
+    QHash<QString, int> counts;
+    if (!m_catalog)
+        return counts;
+    const auto &listings = m_catalog->listings();
+    for (int li = 0; li < listings.size(); ++li) {
+        const Facts f = facts(li);
+        if (!f.visible)
+            continue;
+        // The Installed tab's count ignores the filters: it's how many apps
+        // you have.
+        if (f.explicitInstalled)
+            ++counts["@installed"];
+        if (!f.source || !passesState(li, f))
+            continue;
+        const Listing &l = listings[li];
+        ++counts["all"];
+        if (f.omarchy)
+            ++counts["omarchy"];
+        if (l.rich) {
+            ++counts["apps"];
+            const QString category = Catalog::categoryOf(l.categories);
+            if (!category.isEmpty())
+                ++counts[category];
+        }
+    }
+    return counts;
+}
+
 void ListingModel::refresh() {
     beginResetModel();
     m_rows.clear();
+    m_total = 0;
+    m_installed = 0;
     if (m_catalog) {
         const auto &listings = m_catalog->listings();
         QVector<QPair<int, int>> scored;
         for (int i = 0; i < listings.size(); ++i) {
-            const Listing &l = listings[i];
-            if (!matchesTab(l))
+            if (!matches(i))
                 continue;
+            const Listing &l = listings[i];
             QStringList names;
             for (const int p : l.packages)
                 names << m_catalog->packages()[p].name;
@@ -94,12 +149,18 @@ void ListingModel::refresh() {
             const int c = QString::compare(x.name, y.name, Qt::CaseInsensitive);
             return c != 0 ? c < 0 : a.second < b.second;
         });
-        // A search shows its best results; nobody scrolls past a few hundred.
-        if (ranked && scored.size() > 500)
-            scored.resize(500);
+        m_total = int(scored.size());
+        if (ranked && scored.size() > SearchCap)
+            scored.resize(SearchCap);
         m_rows.reserve(scored.size());
-        for (const auto &s : scored)
+        for (const auto &s : scored) {
             m_rows << s.second;
+            for (const int p : listings[s.second].packages)
+                if (m_catalog->packages()[p].installed) {
+                    ++m_installed;
+                    break;
+                }
+        }
     }
     endResetModel();
     emit countChanged();

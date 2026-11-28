@@ -48,7 +48,6 @@
   "Optional": "Optional",
   "Find": "Finden",
   "Search": "Suchen",
-  "Leave search, or clear it": "Suche verlassen oder leeren",
   "Move through the list": "Durch die Liste bewegen",
   "Move a page, or to either end": "Eine Seite weiter oder an ein Ende",
   "Browse, Installed, Updates": "Stöbern, Installiert, Updates",
@@ -239,5 +238,35 @@
   "Installed the Aisle skill at %1": "Aisle-Skill installiert unter %1",
   "checkupdates failed (exit code %1).": "checkupdates ist fehlgeschlagen (Exit-Code %1).",
   "checkupdates isn't installed (it comes with pacman-contrib).": "checkupdates ist nicht installiert (es kommt mit pacman-contrib).",
-  "The AUR couldn't be reached: %1": "Das AUR war nicht erreichbar: %1"
+  "The AUR couldn't be reached: %1": "Das AUR war nicht erreichbar: %1",
+  "All sources": "Alle Quellen",
+  "Any status": "Jeder Status",
+  "Not installed": "Nicht installiert",
+  "Has an update": "Hat ein Update",
+  "Marked": "Markiert",
+  "Nothing here matches your filters. Press Esc to clear them.": "Hier passt nichts zu deinen Filtern. Drücke Esc, um sie zu entfernen.",
+  "Nothing matches “%1” with these filters. Press Esc twice to clear the search and the filters.": "Nichts passt zu „%1“ mit diesen Filtern. Drücke zweimal Esc, um Suche und Filter zu entfernen.",
+  "Leave search, or clear the search, then the filters": "Suche verlassen, oder erst die Suche und dann die Filter entfernen",
+  "Filter by source: Arch, Omarchy or AUR": "Nach Quelle filtern: Arch, Omarchy oder AUR",
+  "Filter by status: installed, not installed, has an update, marked": "Nach Status filtern: installiert, nicht installiert, hat ein Update, markiert",
+  "Best %1 of %Ln results": {
+    "one": "Die besten %1 von %Ln Ergebnis",
+    "other": "Die besten %1 von %Ln Ergebnissen"
+  },
+  "%Ln results": {
+    "one": "%Ln Ergebnis",
+    "other": "%Ln Ergebnisse"
+  },
+  "%Ln installed": {
+    "one": "%Ln installiert",
+    "other": "%Ln installiert"
+  },
+  "%Ln apps": {
+    "one": "%Ln App",
+    "other": "%Ln Apps"
+  },
+  "%Ln packages": {
+    "one": "%Ln Paket",
+    "other": "%Ln Pakete"
+  }
 }

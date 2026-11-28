@@ -25,6 +25,11 @@ pulls in what it needs and puts Aisle in the app launcher (`Super + Space`).
 - **Browse** shows apps with AppStream data by category; a search looks
   through every package. **Installed** lists what you installed explicitly.
   **Updates** lists pending repo and AUR updates.
+- **Counts and filters.** The list says how many it shows (and how many of
+  those are installed), each category shows its count, and the Installed tab
+  shows how many apps you have. Narrow any list by source (`F`) or status
+  (`Shift+F`), or pick from the menus above the list; category counts follow
+  the filters, so you can see where the matches are.
 - **Space** marks the selected app to install (or remove, when it's
   installed). Marks collect in a queue you can undo and redo. **Enter** shows
   the exact commands the queue will run, then runs them in the shelf.
@@ -42,13 +47,15 @@ pulls in what it needs and puts Aisle in the app launcher (`Super + Space`).
 | Key | Action |
 |---|---|
 | `/` | Search |
-| `Esc` | Leave search, or clear it |
+| `Esc` | Leave search, or clear the search, then the filters |
 | `↑` `↓` / `J` `K` | Move through the list |
 | `PgUp` `PgDn` `Home` `End` | Move a page, or to either end |
 | `1` `2` `3` | Browse, Installed, Updates |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next or previous tab |
 | `[` `]` | Previous or next category |
 | `A` | Turn the AUR on or off |
+| `F` | Filter by source: all, Arch, Omarchy, AUR |
+| `Shift+F` | Filter by status: any, installed, not installed, has an update, marked |
 | `Space` | Mark the selected app to install or remove |
 | `S` | Pick another source for the selected app |
 | `Enter` | Review and run the queue (on Updates: update everything) |

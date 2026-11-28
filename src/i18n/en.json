@@ -22,5 +22,25 @@
   "Your queue has %n changes that haven't run. They'll be forgotten.": {
     "one": "Your queue has %n change that hasn't run. It'll be forgotten.",
     "other": "Your queue has %n changes that haven't run. They'll be forgotten."
+  },
+  "Best %1 of %Ln results": {
+    "one": "Best %1 of %Ln result",
+    "other": "Best %1 of %Ln results"
+  },
+  "%Ln results": {
+    "one": "%Ln result",
+    "other": "%Ln results"
+  },
+  "%Ln installed": {
+    "one": "%Ln installed",
+    "other": "%Ln installed"
+  },
+  "%Ln apps": {
+    "one": "%Ln app",
+    "other": "%Ln apps"
+  },
+  "%Ln packages": {
+    "one": "%Ln package",
+    "other": "%Ln packages"
   }
 }

@@ -20,7 +20,8 @@ ApplicationWindow {
     AisleColors { id: ui }
 
     property bool shelfOpen: false
-    readonly property bool overlayOpen: help.open || plan.visible || review.open || viewer.open || quitSheet.visible
+    property bool menuOpen: false
+    readonly property bool overlayOpen: help.open || plan.visible || review.open || viewer.open || quitSheet.visible || menuOpen
     // Single keys belong to whatever is being typed into: the search box, or
     // a password prompt in the shelf.
     readonly property bool typing: searchInput.activeFocus || inside(activeFocusItem, shelf)
@@ -96,6 +97,19 @@ ApplicationWindow {
         }
         return id
     }
+    function sourceFilterLabel(id) {
+        return id === "" ? qsTr("All sources") : sourceLabel(id)
+    }
+    function stateFilterLabel(id) {
+        switch (id) {
+        case "installed": return qsTr("Installed")
+        case "available": return qsTr("Not installed")
+        case "updates": return qsTr("Has an update")
+        case "queued": return qsTr("Marked")
+        }
+        return qsTr("Any status")
+    }
+    readonly property bool filtered: backend.sourceFilter.length > 0 || backend.stateFilter.length > 0
     function channelLabel(channel) {
         switch (channel) {
         case "stable": return qsTr("Stable channel")
@@ -244,7 +258,15 @@ ApplicationWindow {
     Shortcut { sequences: ["Ctrl+Shift+Z", "Ctrl+Y"]; enabled: win.keysFree; context: Qt.ApplicationShortcut; onActivated: backend.redo() }
     Shortcut { sequence: "Ctrl+Backspace"; enabled: win.keysFree; context: Qt.ApplicationShortcut; onActivated: backend.clearQueue() }
     Shortcut { sequences: ["Ctrl+R", "F5"]; enabled: win.keysFree; context: Qt.ApplicationShortcut; onActivated: backend.reload() }
-    Shortcut { sequence: "Esc"; enabled: win.keysFree && backend.query.length > 0; context: Qt.ApplicationShortcut; onActivated: backend.query = "" }
+    Shortcut { sequence: "F"; enabled: win.keysFree && !win.onUpdates; context: Qt.ApplicationShortcut; onActivated: backend.cycleSourceFilter(1) }
+    Shortcut { sequence: "Shift+F"; enabled: win.keysFree && !win.onUpdates; context: Qt.ApplicationShortcut; onActivated: backend.cycleStateFilter(1) }
+    // Esc unwinds: the search first, then the filters.
+    Shortcut {
+        sequence: "Esc"
+        enabled: win.keysFree && !win.onUpdates && (backend.query.length > 0 || win.filtered)
+        context: Qt.ApplicationShortcut
+        onActivated: if (backend.query.length) backend.query = ""; else backend.clearFilters()
+    }
 
     // Right-to-left languages mirror the window; the Translator sets the
     // application's layout direction.
@@ -326,6 +348,13 @@ ApplicationWindow {
                                             font.pixelSize: 11
                                             font.bold: true
                                         }
+                                    }
+                                    Text {
+                                        visible: modelData.id === "installed" && (backend.counts["@installed"] || 0) > 0
+                                        text: (backend.counts["@installed"] || 0).toLocaleString(Qt.locale(), 'f', 0)
+                                        color: ui.faint
+                                        font.pixelSize: 12
+                                        anchors.verticalCenter: parent.verticalCenter
                                     }
                                     KeyCap { key: modelData.key; anchors.verticalCenter: parent.verticalCenter }
                                 }
@@ -443,16 +472,27 @@ ApplicationWindow {
                             readonly property bool active: backend.category === modelData
                             anchors.verticalCenter: parent.verticalCenter
                             height: 30
-                            width: chipLabel.implicitWidth + 24
+                            width: chipRow.implicitWidth + 24
                             radius: Math.min(15, Math.max(Math.min(4, theme.radius), theme.radius))
                             color: active ? Qt.alpha(theme.accent, 0.18) : Qt.rgba(1, 1, 1, 0.04)
                             border.color: active ? theme.accent : ui.line
-                            Text {
-                                id: chipLabel
+                            Row {
+                                id: chipRow
                                 anchors.centerIn: parent
-                                text: win.categoryLabel(modelData)
-                                color: chip.active ? ui.text : ui.dim
-                                font.pixelSize: 13
+                                spacing: 6
+                                Text {
+                                    text: win.categoryLabel(modelData)
+                                    color: chip.active ? ui.text : ui.dim
+                                    font.pixelSize: 13
+                                }
+                                Text {
+                                    readonly property int count: backend.counts[modelData] || 0
+                                    visible: !backend.loading || count > 0
+                                    text: count.toLocaleString(Qt.locale(), 'f', 0)
+                                    color: count === 0 ? Qt.darker(ui.faint, 1.3) : ui.faint
+                                    font.pixelSize: 12
+                                    anchors.verticalCenter: parent.verticalCenter
+                                }
                             }
                             TapHandler { onTapped: { backend.category = modelData; win.focusSurface() } }
                         }
@@ -509,10 +549,17 @@ ApplicationWindow {
                     radius: theme.radius
                     border.color: ui.line
 
+                    ListHeader {
+                        id: listHeader
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                    }
+
                     ListView {
                         id: list
                         anchors.fill: parent
-                        anchors.topMargin: 4
+                        anchors.topMargin: listHeader.height + 4
                         anchors.bottomMargin: 4
                         clip: true
                         model: backend.listings
@@ -547,8 +594,10 @@ ApplicationWindow {
                             color: ui.faint
                             font.pixelSize: 14
                             text: backend.loading ? qsTr("Reading your packages…")
+                                : backend.query.length && win.filtered ? qsTr("Nothing matches “%1” with these filters. Press Esc twice to clear the search and the filters.").arg(backend.query)
                                 : backend.query.length ? (backend.aurEnabled ? qsTr("Nothing matches “%1”.").arg(backend.query)
                                                                               : qsTr("Nothing matches “%1”. Press A to search the AUR too.").arg(backend.query))
+                                : win.filtered ? qsTr("Nothing here matches your filters. Press Esc to clear them.")
                                 : backend.tab === "installed" ? qsTr("Nothing installed here yet.")
                                 : qsTr("Nothing in this category.")
                         }

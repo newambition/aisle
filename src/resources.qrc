@@ -7,6 +7,8 @@
         <file alias="SourceBadge.qml">SourceBadge.qml</file>
         <file alias="KeyCap.qml">KeyCap.qml</file>
         <file alias="HintButton.qml">HintButton.qml</file>
+        <file alias="FilterButton.qml">FilterButton.qml</file>
+        <file alias="ListHeader.qml">ListHeader.qml</file>
         <file alias="ListingRow.qml">ListingRow.qml</file>
         <file alias="DetailPane.qml">DetailPane.qml</file>
         <file alias="UpdatesPane.qml">UpdatesPane.qml</file>

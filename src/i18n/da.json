@@ -48,7 +48,6 @@
   "Optional": "Valgfrit",
   "Find": "Find",
   "Search": "Søg",
-  "Leave search, or clear it": "Forlad søgningen, eller ryd den",
   "Move through the list": "Gå gennem listen",
   "Move a page, or to either end": "Flyt en side, eller til en af enderne",
   "Browse, Installed, Updates": "Gennemse, Installeret, Opdateringer",
@@ -239,5 +238,35 @@
   "Installed the Aisle skill at %1": "Installerede Aisle-skill i %1",
   "checkupdates failed (exit code %1).": "checkupdates mislykkedes (afslutningskode %1).",
   "checkupdates isn't installed (it comes with pacman-contrib).": "checkupdates er ikke installeret (det følger med pacman-contrib).",
-  "The AUR couldn't be reached: %1": "AUR kunne ikke nås: %1"
+  "The AUR couldn't be reached: %1": "AUR kunne ikke nås: %1",
+  "All sources": "Alle kilder",
+  "Any status": "Enhver status",
+  "Not installed": "Ikke installeret",
+  "Has an update": "Har en opdatering",
+  "Marked": "Markeret",
+  "Nothing here matches your filters. Press Esc to clear them.": "Intet her matcher dine filtre. Tryk Esc for at rydde dem.",
+  "Nothing matches “%1” with these filters. Press Esc twice to clear the search and the filters.": "Intet matcher “%1” med disse filtre. Tryk Esc to gange for at rydde søgningen og filtrene.",
+  "Leave search, or clear the search, then the filters": "Forlad søgningen, eller ryd søgningen og derefter filtrene",
+  "Filter by source: Arch, Omarchy or AUR": "Filtrér efter kilde: Arch, Omarchy eller AUR",
+  "Filter by status: installed, not installed, has an update, marked": "Filtrér efter status: installeret, ikke installeret, har en opdatering, markeret",
+  "Best %1 of %Ln results": {
+    "one": "De bedste %1 af %Ln resultat",
+    "other": "De bedste %1 af %Ln resultater"
+  },
+  "%Ln results": {
+    "one": "%Ln resultat",
+    "other": "%Ln resultater"
+  },
+  "%Ln installed": {
+    "one": "%Ln installeret",
+    "other": "%Ln installeret"
+  },
+  "%Ln apps": {
+    "one": "%Ln app",
+    "other": "%Ln apps"
+  },
+  "%Ln packages": {
+    "one": "%Ln pakke",
+    "other": "%Ln pakker"
+  }
 }
