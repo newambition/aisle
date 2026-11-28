@@ -1,0 +1,166 @@
+# Aisle
+
+![Aisle browsing Graphics apps, with Inkscape and Krita queued to install](docs/screenshot.png)
+
+Aisle is an app store for Omarchy. Browse and search apps with descriptions
+and screenshots, see which source each package comes from (Arch's repos, the
+Omarchy repo, or the AUR), and install, remove and update them through
+Omarchy's own commands. Every command runs in view, in a terminal shelf
+inside the window, where you answer any password prompt yourself.
+
+It's built the way Omarchy's own apps are: C++ and Qt Quick, one window,
+keyboard first, following your theme's accent, window rounding and language.
+
+## Install
+
+```sh
+bin/install
+```
+
+This builds Aisle and installs it as an Arch package (`makepkg -fsi`), which
+pulls in what it needs and puts Aisle in the app launcher (`Super + Space`).
+
+## Using it
+
+- **Browse** shows apps with AppStream data by category; a search looks
+  through every package. **Installed** lists what you installed explicitly.
+  **Updates** lists pending repo and AUR updates.
+- **Space** marks the selected app to install (or remove, when it's
+  installed). Marks collect in a queue you can undo and redo. **Enter** shows
+  the exact commands the queue will run, then runs them in the shelf.
+- **The AUR** is off by default. Turn it on with **A** to search it. An AUR
+  package shows its trust signals (maintainer, votes, last update, and
+  out-of-date, orphaned, stale or few-votes flags). Before anything builds,
+  you read its PKGBUILD and the rest of its build files, or what changed
+  since you last reviewed them. AUR packages it depends on are reviewed too.
+- **Updates** always go through `omarchy update`, which takes a snapshot
+  first. AUR updates with unreviewed changes hold it back until you review
+  them or skip the review for that update.
+
+## Keyboard
+
+| Key | Action |
+|---|---|
+| `/` | Search |
+| `Esc` | Leave search, or clear it |
+| `↑` `↓` / `J` `K` | Move through the list |
+| `PgUp` `PgDn` `Home` `End` | Move a page, or to either end |
+| `1` `2` `3` | Browse, Installed, Updates |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next or previous tab |
+| `[` `]` | Previous or next category |
+| `A` | Turn the AUR on or off |
+| `Space` | Mark the selected app to install or remove |
+| `S` | Pick another source for the selected app |
+| `Enter` | Review and run the queue (on Updates: update everything) |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo or redo a queue change |
+| `Ctrl+Backspace` | Clear the queue |
+| `R` | Read an AUR package's build files (on Updates: review AUR changes) |
+| `Shift+R` | Review the selected AUR update |
+| `P` | View screenshots (`←` `→` to move, `Esc` to close) |
+| `O` | Open the app's website |
+| `Ctrl+↑` `Ctrl+↓` | Scroll the details |
+| ``Ctrl+` `` / `T` | Show or hide the shelf |
+| `X` | Cancel the running step (`Ctrl+C` in the shelf does the same) |
+| `U` | Check for updates |
+| `Ctrl+R` / `F5` | Re-read installed packages |
+| `?` | Show every shortcut |
+| `Q` | Quit (asks first while something runs or the queue isn't empty) |
+
+In the AUR review: `J` `K` or arrows scroll, `Tab` switches files, `Enter`
+approves, `S` skips the review for this update, `Esc` closes.
+
+Single-key shortcuts pause while you type in the search box or the shelf, so a
+password with a `q` in it never quits Aisle.
+
+## Command line
+
+Aisle's CLI only reads. It needs no display, so scripts and agents can use it:
+
+```sh
+aisle search image editor --json        # add --aur to include the AUR
+aisle info yay-bin --json               # repo or AUR, with trust signals
+aisle updates --json                    # exits 1 if a source couldn't be checked
+aisle skill install                     # a short agent skill, from the binary
+```
+
+`aisle` or `aisle open` opens the window; `--tab updates` and `--search
+<words>` start it somewhere specific. A second `aisle open` hands its
+arguments to the window that's already open.
+
+## How it works
+
+| Action | Command Aisle runs in the shelf |
+|---|---|
+| Install from the repos or the Omarchy repo | `omarchy-pkg-add-curated`, where Omarchy has it, otherwise `omarchy-pkg-add` |
+| Install from the AUR | `omarchy-pkg-aur-add`, after the AUR review |
+| Remove anything | `omarchy-pkg-drop` |
+| Update everything | `omarchy update` (no `-y`, so Omarchy's own prompts appear) |
+
+- **The shelf** is a `qmltermwidget` terminal. Each step runs through
+  `aisle step --status <file> -- <command…>`: Aisle's own binary runs the
+  command in that terminal and records its exit code in
+  `$XDG_RUNTIME_DIR/aisle/`. `qmltermwidget` doesn't report exit codes, so the
+  status file is the source of truth. A step that ends with no status file is
+  reported as having ended unexpectedly. The scrollback is never written to
+  disk.
+- **No partial upgrades.** Aisle never runs `pacman -Sy`. Pending updates come
+  from `checkupdates`, which syncs a private copy of the package lists. If the
+  system's package lists are newer than what's installed (someone ran
+  `pacman -Sy`), Aisle refuses to install anything until you update.
+- **Snapshots** are Omarchy's: `omarchy update` takes one first. Aisle never
+  creates one, because Omarchy keeps only five and an extra one would push out
+  the pre-update snapshots you might need.
+- **The catalogue** is read from pacman's local and sync databases (via
+  `expac`), Arch's AppStream data (`archlinux-appstream-data`, through
+  AppStreamQt), and the AUR web API. When two repos ship the same package
+  name (the Omarchy repo's `firefox` and Arch's), Aisle offers the one pacman
+  would install and says what it replaces.
+- **Theme and language** follow Omarchy live: the accent from
+  `~/.local/state/omarchy/current/theme/colors.toml` (watched through the
+  generation file, and re-read when the window regains focus), rounding from
+  `hyprctl`, and the language from `~/.config/omarchy/language`. Aisle ships
+  English, Danish and German, with right-to-left layout for Arabic, Hebrew,
+  Persian and Urdu.
+
+Aisle writes only its own files:
+
+- `~/.local/state/aisle/aur-reviews.json`: the AUR commit you last reviewed
+  for each package base, recorded after the install or update succeeds.
+- `~/.local/state/aisle/history.jsonl`: each transaction's commands and how
+  they ended (never their output).
+- `~/.local/state/aisle/state.json`: when Aisle was first opened, and whether
+  that was from the companion plugin. Nothing is sent anywhere.
+- `~/.config/aisle/aisle.conf`: whether the AUR is on.
+
+## Companion plugin
+
+`companion/` is a bar widget for the Omarchy shell: click to open Aisle, a
+badge for pending updates, and an offer to install Aisle when it's missing.
+See `companion/README.md`.
+
+## Development
+
+```sh
+bin/build      # qmake6 + make into build/aisle
+bin/test       # Qt Test, offscreen
+```
+
+`AISLE_APPSTREAM_DIR=<dir>` points Aisle at an unpacked AppStream catalogue
+(the `xml` directory) instead of the system's.
+
+### Where Aisle departs from the brief
+
+- `omarchy-pkg-add-curated` isn't in Omarchy 4.5, so repo installs fall back
+  to `omarchy-pkg-add`, as the curated helper itself would. Aisle switches to
+  the curated helper as soon as it exists.
+- Arch's AppStream icons are JPEG XL, so the package also depends on
+  `kimageformats` and `libjxl`. Aisle says so in the window if they're
+  missing.
+
+## Licence
+
+GPL-2.0-or-later (see `LICENSE`), because Aisle loads `qmltermwidget`
+(GPL-2.0-or-later) into its process. The theme and language code follows
+Omarchy's own apps and keeps their MIT notice in
+`LICENSES/MIT-Omarchy-apps.txt`. The version comparison is a port of pacman's
+(GPL-2.0-or-later).

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "tomgreen.aisle",
+  "name": "Aisle",
+  "version": "0.1.0",
+  "author": "Tom Green",
+  "description": "Aisle, an app store for Omarchy, in your bar: opens Aisle, shows pending updates, and offers to install Aisle if it isn't there yet.",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "Aisle",
+    "description": "Opens Aisle and shows how many updates are waiting.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

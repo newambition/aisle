@@ -1,0 +1,26 @@
+pkgname=aisle
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='An app store for Omarchy: find, install and update apps from the repos and the AUR, with every command in view'
+arch=('x86_64' 'aarch64')
+license=('GPL-2.0-or-later')
+# kimageformats and libjxl decode Arch's AppStream icons, which are JPEG XL.
+depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qmltermwidget' 'appstream-qt'
+         'archlinux-appstream-data' 'expac' 'pacman-contrib' 'kimageformats' 'libjxl')
+makedepends=('gcc' 'make')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  ./bin/build
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm755 build/aisle "$pkgdir/usr/bin/aisle"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSES/MIT-Omarchy-apps.txt "$pkgdir/usr/share/licenses/$pkgname/MIT-Omarchy-apps.txt"
+  install -Dm644 "$startdir/aisle.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/aisle.svg"
+  install -Dm644 "$startdir/aisle.desktop" "$pkgdir/usr/share/applications/aisle.desktop"
+}

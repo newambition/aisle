@@ -1,0 +1,24 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="AisleColors.qml">AisleColors.qml</file>
+        <file alias="AppIcon.qml">AppIcon.qml</file>
+        <file alias="AisleMark.qml">AisleMark.qml</file>
+        <file alias="SourceBadge.qml">SourceBadge.qml</file>
+        <file alias="KeyCap.qml">KeyCap.qml</file>
+        <file alias="HintButton.qml">HintButton.qml</file>
+        <file alias="ListingRow.qml">ListingRow.qml</file>
+        <file alias="DetailPane.qml">DetailPane.qml</file>
+        <file alias="UpdatesPane.qml">UpdatesPane.qml</file>
+        <file alias="QueueBar.qml">QueueBar.qml</file>
+        <file alias="PlanSheet.qml">PlanSheet.qml</file>
+        <file alias="ReviewOverlay.qml">ReviewOverlay.qml</file>
+        <file alias="HelpOverlay.qml">HelpOverlay.qml</file>
+        <file alias="ScreenshotViewer.qml">ScreenshotViewer.qml</file>
+        <file alias="ShelfPanel.qml">ShelfPanel.qml</file>
+        <file alias="ShelfTerminal.qml">ShelfTerminal.qml</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="i18n/de.json">i18n/de.json</file>
+    </qresource>
+</RCC>

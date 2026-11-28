@@ -1,0 +1,26 @@
+{
+  "%n AUR packages will be rebuilt from their reviewed build files.": {
+    "one": "%n AUR package will be rebuilt from its reviewed build files.",
+    "other": "%n AUR packages will be rebuilt from their reviewed build files."
+  },
+  "%n changes": {
+    "one": "%n change",
+    "other": "%n changes"
+  },
+  "%n updates": {
+    "one": "%n update",
+    "other": "%n updates"
+  },
+  "Only %n votes": {
+    "one": "Only %n vote",
+    "other": "Only %n votes"
+  },
+  "Your package lists are newer than your installed system (%n packages behind). Update everything before installing anything; installing now would be a partial upgrade.": {
+    "one": "Your package lists are newer than your installed system (%n package behind). Update everything before installing anything; installing now would be a partial upgrade.",
+    "other": "Your package lists are newer than your installed system (%n packages behind). Update everything before installing anything; installing now would be a partial upgrade."
+  },
+  "Your queue has %n changes that haven't run. They'll be forgotten.": {
+    "one": "Your queue has %n change that hasn't run. It'll be forgotten.",
+    "other": "Your queue has %n changes that haven't run. They'll be forgotten."
+  }
+}

@@ -1,0 +1,567 @@
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "appstreamdata.h"
+#include "aur.h"
+#include "backend.h"
+#include "catalog.h"
+#include "listingmodel.h"
+#include "queue.h"
+#include "reviewstore.h"
+#include "steprunner.h"
+#include "theme.h"
+#include "transaction.h"
+#include "translator.h"
+#include "updates.h"
+#include "vercmp.h"
+
+namespace {
+
+const QChar Sep(0x1f);
+
+// One expac -S line: repo name version desc dl inst url depends optdepends licenses provides pkgbase arch
+QByteArray syncLine(const QString &repo, const QString &name, const QString &version, const QString &desc,
+                    const QString &provides = {}) {
+    return QString("%1\t%2\t%3\t%4\t1000\t5000\thttps://example.org/%2\tglibc%5libfoo\tNone\tMIT\t%6\t%2\tx86_64\n")
+        .arg(repo, name, version, desc, QString(Sep), provides.isEmpty() ? QString("None") : provides)
+        .toUtf8();
+}
+
+// One expac -Q line: name version reason desc inst url depends optdepends licenses provides pkgbase arch
+QByteArray localLine(const QString &name, const QString &version, bool explicitInstall = true) {
+    return QString("%1\t%2\t%3\tLocal %1\t5000\tNone\tglibc\tNone\tMIT\tNone\t%1\tx86_64\n")
+        .arg(name, version, explicitInstall ? "explicit" : "dependency")
+        .toUtf8();
+}
+
+AppData app(const QString &id, const QString &name, const QStringList &packages, const QStringList &categories = {"Graphics"}) {
+    AppData a;
+    a.id = id;
+    a.name = name;
+    a.summary = name + " summary";
+    a.packages = packages;
+    a.categories = categories;
+    return a;
+}
+
+void write(const QString &path, const QByteArray &contents) {
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(contents);
+}
+
+SystemSnapshot snapshot(const QByteArray &sync, const QByteArray &local) {
+    SystemSnapshot s;
+    s.syncText = sync;
+    s.localText = local;
+    s.repoOrder = {"omarchy", "core", "extra", "multilib"};
+    s.installHelper = "omarchy-pkg-add";
+    return s;
+}
+
+} // namespace
+
+class AisleTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    // --- versions -----------------------------------------------------------
+    void vercmpMatchesPacman() {
+        QCOMPARE(vercmp("1.0", "1.0"), 0);
+        QVERIFY(vercmp("1.0", "1.1") < 0);
+        QVERIFY(vercmp("1.10", "1.9") > 0);
+        QVERIFY(vercmp("1.0-1", "1.0-2") < 0);
+        QVERIFY(vercmp("1:1.0", "2.0") > 0);
+        QVERIFY(vercmp("1.0a", "1.0") < 0); // an alpha suffix is a pre-release
+        QVERIFY(vercmp("1.0", "1.0.1") < 0);
+        QVERIFY(vercmp("1.0.a", "1.0.1") < 0);
+        QCOMPARE(vercmp("1.0-1", "1.0"), 0); // a missing release compares equal
+        QVERIFY(vercmp("13.1.0-1", "13.0.1-1") > 0);
+    }
+
+    // --- catalogue ----------------------------------------------------------
+    void catalogPrefersTheFirstRepoAndNotesTheShadow() {
+        Catalog c;
+        c.build(syncLine("extra", "firefox", "158.0-1", "Browser") + syncLine("omarchy", "firefox", "161.0-1", "Browser"),
+                {}, {"omarchy", "core", "extra"}, {});
+        const int p = c.findPackage("firefox");
+        QVERIFY(p >= 0);
+        QCOMPARE(c.packages()[p].source, Source::Omarchy);
+        QCOMPARE(c.packages()[p].version, QString("161.0-1"));
+        QCOMPARE(c.packages()[p].shadows, QString("extra 158.0-1"));
+        QCOMPARE(c.packages().size(), 1);
+    }
+
+    void catalogMarksInstalledAndForeignPackages() {
+        Catalog c;
+        c.build(syncLine("extra", "gimp", "3.0-1", "Images"),
+                localLine("gimp", "2.99-1") + localLine("vopono-bin", "1.0-1") + localLine("libfoo", "1-1", false),
+                {"extra"}, {});
+        const Package &gimp = c.packages()[c.findPackage("gimp")];
+        QVERIFY(gimp.installed);
+        QVERIFY(gimp.explicitInstall);
+        QCOMPARE(gimp.installedVersion, QString("2.99-1"));
+        const int foreign = c.findPackage("vopono-bin", Source::Aur);
+        QVERIFY(foreign >= 0);
+        QVERIFY(c.packages()[foreign].installed);
+        QVERIFY(!c.packages()[c.findPackage("libfoo")].explicitInstall);
+        QCOMPARE(c.databaseAhead(), QStringList{"gimp"});
+    }
+
+    void catalogBuildsRichListingsFromAppStream() {
+        Catalog c;
+        c.build(syncLine("extra", "gimp", "3.0-1", "Images") + syncLine("extra", "gimp-help-da", "3.0-1", "Help"), {},
+                {"extra"}, {app("org.gimp.GIMP", "GIMP", {"gimp"}), app("org.gone.App", "Gone", {"not-in-repos"})});
+        const int li = c.findListing("org.gimp.GIMP");
+        QVERIFY(li >= 0);
+        QVERIFY(c.listings()[li].rich);
+        QCOMPARE(c.listings()[li].packages.size(), 1);
+        QVERIFY(c.findListing("pkg:gimp-help-da") >= 0);
+        QCOMPARE(c.findListing("org.gone.App"), -1); // data for a package the repos don't have
+        QCOMPARE(c.findListing("pkg:gimp"), -1);
+    }
+
+    void catalogRebuildsCleanly() {
+        // A reload after a transaction rebuilds the same catalogue; stale
+        // indexes once left every rich listing out.
+        Catalog c;
+        const QByteArray sync = syncLine("extra", "gimp", "3.0-1", "Images");
+        const QVector<AppData> apps{app("org.gimp.GIMP", "GIMP", {"gimp"})};
+        c.build(sync, {}, {"extra"}, apps);
+        c.build(sync, localLine("gimp", "3.0-1"), {"extra"}, apps);
+        QCOMPARE(c.listings().size(), 1);
+        QVERIFY(c.listings()[c.findListing("org.gimp.GIMP")].rich);
+        QVERIFY(c.packages()[c.findPackage("gimp")].installed);
+    }
+
+    void catalogMergesAurIntoMatchingApps() {
+        Catalog c;
+        c.build(syncLine("extra", "obsidian", "1.0-1", "Notes"), {}, {"extra"}, {app("md.obsidian", "Obsidian", {"obsidian"})});
+        Package bin;
+        bin.name = "obsidian-bin";
+        bin.source = Source::Aur;
+        bin.version = "1.1-1";
+        Package same;
+        same.name = "obsidian"; // the repos win over an AUR package of the same name
+        same.source = Source::Aur;
+        Package other;
+        other.name = "aur-only";
+        other.source = Source::Aur;
+        c.mergeAur({bin, same, other});
+        const Listing &l = c.listings()[c.findListing("md.obsidian")];
+        QCOMPARE(l.packages.size(), 2);
+        QCOMPARE(c.findPackage("obsidian", Source::Aur), -1);
+        QVERIFY(c.findListing("aur:aur-only") >= 0);
+    }
+
+    void catalogKnowsWhatTheReposProvide() {
+        Catalog c;
+        c.build(syncLine("extra", "jre-openjdk", "21-1", "Java", "java-runtime=21"), {}, {"extra"}, {});
+        QVERIFY(c.satisfiedWithoutAur("java-runtime>=17"));
+        QVERIFY(c.satisfiedWithoutAur("jre-openjdk"));
+        QVERIFY(!c.satisfiedWithoutAur("some-aur-lib"));
+    }
+
+    void searchRanksNamesFirst() {
+        Listing exact, prefix, summary;
+        exact.name = "Krita";
+        exact.haystack = "krita painting";
+        prefix.name = "Kritaplus";
+        prefix.haystack = "kritaplus";
+        summary.name = "Paint";
+        summary.summary = "Like krita";
+        summary.haystack = "paint like krita";
+        const int a = Catalog::score(exact, "krita", {"krita"});
+        const int b = Catalog::score(prefix, "krita", {"kritaplus"});
+        const int s = Catalog::score(summary, "krita", {"paint"});
+        QVERIFY(a > b);
+        QVERIFY(b > s);
+        QVERIFY(s > 0);
+        QCOMPARE(Catalog::score(exact, "gimp", {"krita"}), 0);
+        QCOMPARE(Catalog::categoryOf({"Graphics", "Game"}), QString("games"));
+    }
+
+    void listingModelFilters() {
+        Catalog c;
+        c.build(syncLine("extra", "gimp", "3.0-1", "Images") + syncLine("omarchy", "walker", "1-1", "Launcher") +
+                    syncLine("extra", "libfoo", "1-1", "A library"),
+                localLine("vopono-bin", "1-1"), {"omarchy", "extra"}, {app("org.gimp.GIMP", "GIMP", {"gimp"})});
+        Package aur;
+        aur.name = "aur-thing";
+        aur.source = Source::Aur;
+        aur.description = "From the AUR";
+        c.mergeAur({aur});
+        ListingModel m;
+        m.setCatalog(&c);
+        ListingModel::Filter f;
+        m.setFilter(f); // Apps: rich listings only
+        QCOMPARE(m.count(), 1);
+        f.category = "omarchy";
+        m.setFilter(f);
+        QCOMPARE(m.count(), 1);
+        f.category = "all";
+        m.setFilter(f);
+        QCOMPARE(m.count(), 4); // gimp, walker, libfoo, installed vopono-bin; not the AUR-only one
+        f.aur = true;
+        m.setFilter(f);
+        QCOMPARE(m.count(), 5);
+        f.tab = "installed";
+        m.setFilter(f);
+        QCOMPARE(m.count(), 1);
+        f.tab = "browse";
+        f.query = "gimp";
+        m.setFilter(f);
+        QCOMPARE(m.count(), 1);
+        QCOMPARE(m.data(m.index(0), ListingModel::NameRole).toString(), QString("GIMP"));
+    }
+
+    void appStreamReadsACatalogue() {
+        QTemporaryDir dir;
+        write(dir.path() + "/xml/test.xml", "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            "<components version=\"1.0\" origin=\"test-origin\">\n"
+            "  <component type=\"desktop-application\">\n"
+            "    <id>org.example.Paint</id>\n"
+            "    <pkgname>example-paint</pkgname>\n"
+            "    <name>Example Paint</name>\n"
+            "    <summary>Paint things</summary>\n"
+            "    <description><p>A painting program.</p></description>\n"
+            "    <categories><category>Graphics</category></categories>\n"
+            "    <url type=\"homepage\">https://example.org</url>\n"
+            "    <project_license>MIT</project_license>\n"
+            "    <screenshots><screenshot type=\"default\"><image type=\"source\">https://example.org/shot.png</image></screenshot></screenshots>\n"
+            "  </component>\n"
+            "</components>\n"
+            "");
+        QString error;
+        const QVector<AppData> apps = loadAppStream("en", dir.path() + "/xml", &error);
+        QCOMPARE(apps.size(), 1);
+        QCOMPARE(apps[0].id, QString("org.example.Paint"));
+        QCOMPARE(apps[0].packages, QStringList{"example-paint"});
+        QCOMPARE(apps[0].homepage, QString("https://example.org"));
+        QCOMPARE(apps[0].screenshots, QStringList{"https://example.org/shot.png"});
+        QVERIFY(apps[0].description.contains("painting program"));
+    }
+
+    // --- AUR ----------------------------------------------------------------
+    void aurParsesRpcResults() {
+        const QByteArray json = "{\"resultcount\":1,\"type\":\"multiinfo\",\"version\":5,\"results\":[{\"Name\":\"yay-bin\",\n"
+            "            \"PackageBase\":\"yay-bin\",\"Version\":\"13.1.0-1\",\"Description\":\"AUR helper\",\"URL\":\"https://github.com/Jguer/yay\",\n"
+            "            \"Maintainer\":null,\"NumVotes\":3,\"Popularity\":0.1,\"OutOfDate\":1700000000,\"LastModified\":1600000000,\n"
+            "            \"FirstSubmitted\":1480777574,\"Depends\":[\"pacman>6.1\",\"git\"],\"MakeDepends\":[\"go\"],\"License\":[\"GPL-3.0-or-later\"]}]}";
+        QString error;
+        const QVector<Package> packages = AurClient::parseRpc(json, true, &error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(packages.size(), 1);
+        const Package &p = packages[0];
+        QCOMPARE(p.source, Source::Aur);
+        QCOMPARE(p.aur.pkgbase, QString("yay-bin"));
+        QVERIFY(p.aur.maintainer.isEmpty());
+        QCOMPARE(p.aur.makeDepends, QStringList{"go"});
+
+        const QVariantList signalList = AurClient::trustSignals(p.aur, 1700000000 + 400LL * 24 * 3600);
+        QStringList kinds;
+        for (const QVariant &s : signalList)
+            kinds << s.toMap().value("kind").toString();
+        QCOMPARE(kinds, (QStringList{"out-of-date", "orphaned", "stale", "low-votes"}));
+
+        QVERIFY(AurClient::parseRpc("{\"type\":\"error\",\"error\":\"Too many package results.\"}", false, &error).isEmpty());
+        QCOMPARE(error, QString("Too many package results."));
+    }
+
+    void aurParsesTheGitWebInterface() {
+        const QByteArray atom = "<feed xmlns='http://www.w3.org/2005/Atom'><id>feed</id>\n"
+            "<entry><id>urn:sha1:a2812a593d4017a657bbedf98761db78072b5e4c</id></entry>\n"
+            "<entry><id>urn:sha1:13e0a4754d106a9252b7479bf1b370fbe454fc48</id></entry></feed>";
+        QCOMPARE(AurClient::parseAtomHead(atom), QString("a2812a593d4017a657bbedf98761db78072b5e4c"));
+        const QByteArray tree = "<a class='ls-blob SRCINFO' href='/cgit/aur.git/tree/.SRCINFO?h=yay-bin'>"
+                                "<a class='ls-blob' href='/cgit/aur.git/tree/yay.install?h=yay-bin'>"
+                                "<a class='ls-blob' href='/cgit/aur.git/tree/PKGBUILD?h=yay-bin'>";
+        QCOMPARE(AurClient::parseTreeFiles(tree), (QStringList{"PKGBUILD", ".SRCINFO", "yay.install"}));
+    }
+
+    void reviewStoreKeepsReviewsAcrossInstances() {
+        QTemporaryDir dir;
+        const QString path = dir.path() + "/state/aur-reviews.json";
+        {
+            ReviewStore store(path);
+            QVERIFY(store.baseline("yay-bin").isEmpty());
+            QVERIFY(store.record("yay-bin", "abc123", "0.1.0"));
+        }
+        ReviewStore again(path);
+        QCOMPARE(again.baseline("yay-bin"), QString("abc123"));
+        QCOMPARE(again.entry("yay-bin").aisleVersion, QString("0.1.0"));
+        QVERIFY(!QFile::exists(path + ".tmp"));
+    }
+
+    // --- queue --------------------------------------------------------------
+    void queueUndoesAndRedoes() {
+        Queue q;
+        q.toggle({"gimp", Source::Repo, Queue::Action::Install});
+        q.toggle({"vlc", Source::Repo, Queue::Action::Remove});
+        QCOMPARE(q.items().size(), 2);
+        q.toggle({"gimp", Source::Repo, Queue::Action::Install}); // unmark
+        QCOMPARE(q.items().size(), 1);
+        q.undo();
+        QCOMPARE(q.items().size(), 2);
+        q.undo();
+        q.undo();
+        QVERIFY(q.isEmpty());
+        QVERIFY(!q.canUndo());
+        q.redo();
+        QCOMPARE(q.items().size(), 1);
+        q.toggle({"krita", Source::Repo, Queue::Action::Install});
+        QVERIFY(!q.canRedo()); // a new edit drops the redo history
+        q.forget({{"krita", Source::Repo, Queue::Action::Install}});
+        QCOMPARE(q.items().size(), 1);
+    }
+
+    // --- step runner and transactions ---------------------------------------
+    void stepRunnerWritesStatus() {
+        QTemporaryDir dir;
+        const QByteArray path = (dir.path() + "/s.json").toUtf8();
+        QVERIFY(StepRunner::writeAtomically(path, StepRunner::statusJson(false, 3)));
+        int exitCode = 0, signal = 0;
+        QFile f(QString::fromUtf8(path));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVERIFY(TransactionRunner::parseStatus(f.readAll(), &exitCode, &signal));
+        QCOMPARE(exitCode, 3);
+        QVERIFY(TransactionRunner::parseStatus(StepRunner::statusJson(true, 15), &exitCode, &signal));
+        QCOMPARE(signal, 15);
+        QVERIFY(!TransactionRunner::parseStatus("{}", &exitCode, &signal));
+        QCOMPARE(StepRunner::displayCommand({"omarchy-pkg-add", "gimp", "it's here"}),
+                 QString("omarchy-pkg-add gimp 'it'\\''s here'"));
+    }
+
+    void transactionFollowsStatusFiles() {
+        QTemporaryDir dir;
+        TransactionRunner runner("/bin/false", dir.path() + "/run", dir.path() + "/history.jsonl");
+        // Stand in for the shelf: each launched step "runs" by writing its
+        // status file, exit code from the step's own argv.
+        connect(&runner, &TransactionRunner::stepLaunch, this, [&](int, const QString &, const QStringList &args, const QString &) {
+            const QString statusPath = args.at(2);
+            const int code = args.last().toInt();
+            QTimer::singleShot(20, this, [statusPath, code] {
+                StepRunner::writeAtomically(statusPath.toUtf8(), StepRunner::statusJson(false, code));
+            });
+        });
+        QSignalSpy finished(&runner, &TransactionRunner::finished);
+        Step a, b, c;
+        a.argv = {"true", "0"};
+        b.argv = {"false", "1"};
+        c.argv = {"never", "0"};
+        QVERIFY(runner.start("queue", {a, b, c}));
+        QVERIFY(!runner.start("queue", {a})); // one at a time
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(finished.at(0).at(1).toBool(), false);
+        QCOMPARE(runner.stepList()[0].status, Step::Succeeded);
+        QCOMPARE(runner.stepList()[1].status, Step::Failed);
+        QCOMPARE(runner.stepList()[1].exitCode, 1);
+        QCOMPARE(runner.stepList()[2].status, Step::Skipped);
+        QFile history(dir.path() + "/history.jsonl");
+        QVERIFY(history.open(QIODevice::ReadOnly));
+        QVERIFY(history.readAll().contains("\"outcome\":\"failed\""));
+    }
+
+    void transactionReportsASessionThatEndedWithoutStatus() {
+        QTemporaryDir dir;
+        TransactionRunner runner("/bin/false", dir.path() + "/run", dir.path() + "/history.jsonl");
+        connect(&runner, &TransactionRunner::stepLaunch, this, [&](int index) {
+            QTimer::singleShot(20, &runner, [&runner, index] { runner.stepSessionFinished(index); });
+        });
+        QSignalSpy finished(&runner, &TransactionRunner::finished);
+        Step a;
+        a.argv = {"crash"};
+        QVERIFY(runner.start("queue", {a}));
+        QTRY_COMPARE(finished.count(), 1);
+        QCOMPARE(runner.stepList()[0].status, Step::Unexpected);
+    }
+
+    // --- updates ------------------------------------------------------------
+    void updatesParseAndCompare() {
+        const auto repo = UpdateChecker::parseCheckupdates("firefox 160.0-1 -> 161.0-1\nlinux 6.1-1 -> 6.2-1 [ignored]\n\n");
+        QCOMPARE(repo.size(), 2);
+        QCOMPARE(repo[0].to, QString("161.0-1"));
+        Package newer, same;
+        newer.name = "vopono-bin";
+        newer.version = "1.1-1";
+        newer.pkgbase = "vopono-bin";
+        same.name = "rapidraw-bin";
+        same.version = "1.7.1-1";
+        const auto aur = UpdateChecker::compareAur({{"vopono-bin", {"1.0.2-1", "vopono-bin"}}, {"rapidraw-bin", {"1.7.1-1", "rapidraw-bin"}}},
+                                                   {newer, same});
+        QCOMPARE(aur.size(), 1);
+        QCOMPARE(aur[0].name, QString("vopono-bin"));
+        QCOMPARE(aur[0].source, Source::Aur);
+    }
+
+    // --- backend ------------------------------------------------------------
+    void backendPlansSupportedPathSteps() {
+        QTemporaryDir dir;
+        Backend::Options o;
+        o.readSystem = false;
+        o.stateDirectory = dir.path() + "/state";
+        o.runtimeDirectory = dir.path() + "/run";
+        o.settingsPath = dir.path() + "/aisle.conf";
+        Backend backend(o);
+        backend.loadSnapshot(snapshot(syncLine("extra", "gimp", "3.0-1", "Images") + syncLine("extra", "vlc", "3.0-1", "Video"),
+                                      localLine("vlc", "3.0-1")),
+                             {app("org.gimp.GIMP", "GIMP", {"gimp"}), app("org.videolan.VLC", "VLC", {"vlc"}, {"AudioVideo"})});
+        QCOMPARE(backend.listings()->count(), 2);
+
+        QVERIFY(backend.queuePlan().value("blockers").toList().first().toMap().value("kind") == "empty");
+        backend.selectListing("org.gimp.GIMP");
+        QVERIFY(backend.toggleSelected());
+        backend.selectListing("org.videolan.VLC");
+        QVERIFY(backend.toggleSelected()); // installed, so it's a removal
+        QCOMPARE(backend.queue().size(), 2);
+
+        const QVariantMap plan = backend.queuePlan();
+        QVERIFY(plan.value("blockers").toList().isEmpty());
+        const QVariantList steps = plan.value("steps").toList();
+        QCOMPARE(steps.size(), 2);
+        QCOMPARE(steps[0].toMap().value("command").toString(), QString("omarchy-pkg-drop vlc")); // removals first
+        QCOMPARE(steps[1].toMap().value("command").toString(), QString("omarchy-pkg-add gimp"));
+
+        backend.undo();
+        QCOMPARE(backend.queue().size(), 1);
+        backend.redo();
+        QCOMPARE(backend.queue().size(), 2);
+    }
+
+    void backendRefusesAPartialUpgrade() {
+        QTemporaryDir dir;
+        Backend::Options o;
+        o.readSystem = false;
+        o.stateDirectory = dir.path() + "/state";
+        o.runtimeDirectory = dir.path() + "/run";
+        o.settingsPath = dir.path() + "/aisle.conf";
+        Backend backend(o);
+        // glibc is installed at 2.40 but the sync database already has 2.41:
+        // the lists were refreshed without an upgrade.
+        backend.loadSnapshot(snapshot(syncLine("core", "glibc", "2.41-1", "C library") + syncLine("extra", "gimp", "3.0-1", "Images"),
+                                      localLine("glibc", "2.40-1")),
+                             {app("org.gimp.GIMP", "GIMP", {"gimp"})});
+        QCOMPARE(backend.databaseAhead(), QStringList{"glibc"});
+        backend.selectListing("org.gimp.GIMP");
+        backend.toggleSelected();
+        QStringList kinds;
+        for (const QVariant &b : backend.queuePlan().value("blockers").toList())
+            kinds << b.toMap().value("kind").toString();
+        QVERIFY(kinds.contains("database-ahead"));
+        QVERIFY(!backend.runQueue());
+    }
+
+    void backendNeedsAnAurReviewBeforeInstalling() {
+        QTemporaryDir dir;
+        Backend::Options o;
+        o.readSystem = false;
+        o.stateDirectory = dir.path() + "/state";
+        o.runtimeDirectory = dir.path() + "/run";
+        o.settingsPath = dir.path() + "/aisle.conf";
+        Backend backend(o);
+        backend.loadSnapshot(snapshot(syncLine("extra", "gimp", "3.0-1", "Images"), {}), {});
+        backend.setAurEnabled(true);
+        Package p;
+        p.name = "aur-thing";
+        p.pkgbase = "aur-thing";
+        p.source = Source::Aur;
+        p.aur.known = true;
+        p.aur.pkgbase = "aur-thing";
+        const_cast<Catalog &>(backend.catalog()).mergeAur({p});
+        backend.setQuery("aur-thing");
+        backend.setCurrentRow(0);
+        QCOMPARE(backend.selected().value("name").toString(), QString("aur-thing"));
+        QVERIFY(backend.toggleSelected());
+        const QVariantMap plan = backend.queuePlan();
+        QCOMPARE(plan.value("reviews").toStringList(), QStringList{"aur-thing"});
+        QCOMPARE(plan.value("steps").toList().first().toMap().value("command").toString(), QString("omarchy-pkg-aur-add aur-thing"));
+        QVERIFY(!backend.runQueue());
+    }
+
+    // --- theme and language -------------------------------------------------
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QString("black"));
+    }
+
+    void themeReadsAccentAndFollowsAGenerationBump() {
+        QTemporaryDir dir;
+        write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\n");
+        write(dir.path() + "/theme.generation", "1\n");
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QString("#112233"));
+        QCOMPARE(theme.accentForeground(), QString("white"));
+        // A switch replaces theme/ wholesale and bumps the generation file.
+        QDir(dir.path() + "/theme").removeRecursively();
+        write(dir.path() + "/theme/colors.toml", "accent = \"#d9a862\"\n");
+        write(dir.path() + "/theme.generation", "2\n");
+        QTRY_COMPARE(theme.accent(), QString("#d9a862"));
+    }
+
+    void themeFollowsHyprlandRounding() {
+        QTemporaryDir dir;
+        const QString response = dir.filePath("response.json"), command = dir.filePath("hyprctl");
+        write(command, "#!/bin/sh\ncat '" + response.toUtf8() + "'\n");
+        QVERIFY(QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        write(response, "{\"int\":0}");
+        Theme theme(dir.path(), nullptr, command);
+        QCOMPARE(theme.radius(), 0);
+        write(response, "{\"int\":6}");
+        QTRY_COMPARE(theme.radius(), 6);
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "pt-BR\n");
+        write(dir.path() + "/pt.json", "{\"Save\": \"Guardar\", \"Open\": \"Abrir\"}");
+        write(dir.path() + "/pt-BR.json", "{\"Save\": \"Salvar\"}");
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorPicksPluralForms() {
+        QTemporaryDir dir;
+        write(dir.path() + "/language", "ru\n");
+        write(dir.path() + "/en.json", "{\"%n clips\": {\"one\": \"%n clip\", \"other\": \"%n clips\"}}");
+        write(dir.path() + "/ru.json", "{\"%n clips\": {\"one\": \"%n клип\", \"few\": \"%n клипа\", \"many\": \"%n клипов\", \"other\": \"%n клипа\"}}");
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
+        QCOMPARE(Translator::pluralCategory("ar", 11), QString("many"));
+    }
+
+    void shippedCatalogsAreValid() {
+        // Every catalog compiled in parses, and every plural entry has "other".
+        const auto entries = QDir(":/i18n").entryList({"*.json"});
+        QVERIFY(entries.contains("en.json"));
+        for (const QString &name : entries) {
+            QFile file(":/i18n/" + name);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QJsonParseError error;
+            const QJsonObject o = QJsonDocument::fromJson(file.readAll(), &error).object();
+            QVERIFY2(error.error == QJsonParseError::NoError, qPrintable(name));
+            for (auto it = o.begin(); it != o.end(); ++it)
+                if (it.value().isObject())
+                    QVERIFY2(it.value().toObject().contains("other"), qPrintable(name + ": " + it.key()));
+        }
+    }
+};
+
+QTEST_MAIN(AisleTests)
+#include "aisle_tests.moc"

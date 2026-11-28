@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Aisle
+Comment=Find, install and update apps
+Comment[da]=Find, installér og opdatér apps
+Comment[de]=Apps finden, installieren und aktualisieren
+GenericName=App Store
+GenericName[da]=Appbutik
+GenericName[de]=App-Store
+Keywords=apps;install;software;store;packages;AUR;update;
+Keywords[da]=apps;installér;software;butik;pakker;AUR;opdatér;
+Keywords[de]=Apps;installieren;Software;Store;Pakete;AUR;aktualisieren;
+Exec=aisle open
+Icon=aisle
+Terminal=false
+Categories=System;PackageManager;
+StartupWMClass=aisle
