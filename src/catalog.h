@@ -31,7 +31,7 @@ struct Package {
     // Another repo's package of the same name that pacman won't pick, because
     // this repo comes first in pacman.conf: "extra 158.0.1-1".
     QString shadows;
-    QStringList depends, optDepends, licenses, provides;
+    QStringList depends, optDepends, licenses, provides, keywords;
     qint64 downloadSize = 0, installedSize = 0;
     Source source = Source::Repo;
     bool installed = false, explicitInstall = false;
@@ -44,6 +44,13 @@ struct Listing {
     QStringList categories, screenshots, thumbnails;
     QString haystack; // lowercased text search runs over
     bool rich = false;
+    // Where an AUR listing's icon, screenshots and description came from:
+    // "flathub" (borrowed, matched by name or homepage), "local" (the
+    // installed package's own .desktop and metainfo files), or "".
+    QString borrowedFrom;
+    // Shown when browsing. Searches find everything; browsing leaves out the
+    // AUR's long tail (unused, debug and duplicate development packages).
+    bool curated = true;
     QVector<int> packages;
 };
 
@@ -56,7 +63,17 @@ public:
     static QStringList localArguments();
 
     void build(const QByteArray &syncText, const QByteArray &localText, const QStringList &repoOrder,
-               const QVector<AppData> &apps);
+               const QVector<AppData> &apps, const QHash<QString, AppData> &installedApps = {});
+
+    // Gives AUR-only listings a Flathub app's icon, screenshots, description
+    // and categories when the package matches it (see Flathub::Matcher).
+    // AUR packages that match the same app share one listing.
+    void enrichFromFlathub(const QVector<AppData> &flathub);
+    // Decides which AUR-only listings browsing shows.
+    void curate();
+
+    // An AUR package that is, or provides, this name; -1 if none.
+    int findAurProvider(const QString &name) const;
 
     // Adds or refreshes AUR packages (search or info results). A package
     // whose name matches an app's repo package, or that name with a -bin,
@@ -103,4 +120,5 @@ private:
     QHash<int, int> m_listingOf;
     QHash<QString, int> m_listingIndex;
     QSet<QString> m_provided; // names and provides of repo and installed packages
+    QHash<QString, int> m_aurProviders; // AUR provides -> package
 };

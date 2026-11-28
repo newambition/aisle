@@ -6,7 +6,7 @@ arch=('x86_64' 'aarch64')
 license=('GPL-2.0-or-later')
 # kimageformats and libjxl decode Arch's AppStream icons, which are JPEG XL.
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'qt6-wayland' 'qmltermwidget' 'appstream-qt'
-         'archlinux-appstream-data' 'expac' 'pacman-contrib' 'kimageformats' 'libjxl')
+         'archlinux-appstream-data' 'expac' 'pacman-contrib' 'kimageformats' 'libjxl' 'zlib')
 makedepends=('gcc' 'make')
 source=()
 sha256sums=()

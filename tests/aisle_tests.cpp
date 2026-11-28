@@ -8,6 +8,8 @@
 #include "aur.h"
 #include "backend.h"
 #include "catalog.h"
+#include "flathub.h"
+#include "localapps.h"
 #include "listingmodel.h"
 #include "queue.h"
 #include "reviewstore.h"
@@ -350,6 +352,196 @@ private slots:
         QVERIFY(!backend.clearFilters());
         QCOMPARE(backend.counts().value("internet").toInt(), 1);
         QCOMPARE(changed.count(), 4);
+    }
+
+    // --- AUR package list and Flathub ---------------------------------------
+    void aurDumpCarriesEverythingTheDetailsNeed() {
+        const QByteArray json = "[{\"Name\":\"obsidian-bin\",\"PackageBase\":\"obsidian\",\"Version\":\"1.15.0-1\","
+                                "\"Description\":\"Notes\",\"URL\":\"https://obsidian.md\",\"NumVotes\":6,\"Popularity\":0.6,"
+                                "\"OutOfDate\":null,\"Maintainer\":\"someone\",\"FirstSubmitted\":1,\"LastModified\":2,"
+                                "\"Depends\":[\"gtk3\"],\"MakeDepends\":[\"npm\"],\"CheckDepends\":[\"xvfb\"],"
+                                "\"OptDepends\":[\"libappindicator\"],\"Provides\":[\"obsidian\"],\"Keywords\":[\"markdown\"]}]";
+        QString error;
+        const QVector<Package> packages = AurClient::parseMetadata(json, &error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(packages.size(), 1);
+        const Package &p = packages[0];
+        QVERIFY(p.aur.detailed);
+        QCOMPARE(p.pkgbase, QString("obsidian"));
+        QCOMPARE(p.aur.makeDepends, (QStringList{"npm", "xvfb"}));
+        QCOMPARE(p.optDepends, QStringList{"libappindicator"});
+        QCOMPARE(p.keywords, QStringList{"markdown"});
+        QVERIFY(AurClient::parseMetadata("{}", &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    void flathubCatalogueParses() {
+        const QByteArray xml =
+            "<components origin=\"flathub\">"
+            "<component type=\"desktop-application\"><id>md.obsidian.Obsidian</id>"
+            "<name>Obsidian</name><name xml:lang=\"de\">Obsidian DE</name>"
+            "<summary>Markdown-based knowledge base</summary>"
+            "<description><p>Notes &amp; links.</p><p xml:lang=\"de\">Notizen</p><ul><li>One</li></ul></description>"
+            "<url type=\"homepage\">https://obsidian.md/</url><categories><category>Office</category></categories>"
+            "<screenshots><screenshot><image type=\"source\">https://dl.flathub.org/s/1_orig.png</image>"
+            "<image type=\"thumbnail\" width=\"624\">https://dl.flathub.org/s/1_624.png</image></screenshot>"
+            "<screenshot><image type=\"source\">${}broken</image></screenshot></screenshots>"
+            "</component>"
+            "<component type=\"runtime\"><id>org.freedesktop.Platform</id><name>Platform</name></component>"
+            "</components>";
+        const QVector<AppData> apps = Flathub::parseAppStream(xml, "https://icons/");
+        QCOMPARE(apps.size(), 1);
+        const AppData &a = apps[0];
+        QCOMPARE(a.name, QString("Obsidian"));
+        QCOMPARE(a.description, QString("<p>Notes &amp; links.</p><ul><li>One</li></ul>"));
+        QCOMPARE(a.homepage, QString("https://obsidian.md/"));
+        QCOMPARE(a.categories, QStringList{"Office"});
+        QCOMPARE(a.screenshots, QStringList{"https://dl.flathub.org/s/1_orig.png"});
+        QCOMPARE(a.thumbnails, QStringList{"https://dl.flathub.org/s/1_624.png"});
+        QCOMPARE(a.icon, QString("https://icons/md.obsidian.Obsidian.png"));
+    }
+
+    void flathubMatchingIsStrict() {
+        auto make = [](const QString &id, const QString &name, const QString &homepage) {
+            AppData a;
+            a.id = id;
+            a.name = name;
+            a.homepage = homepage;
+            return a;
+        };
+        const QVector<AppData> apps{make("md.obsidian.Obsidian", "Obsidian", "https://obsidian.md/"),
+                                    make("io.qt.Designer", "Qt Designer", "https://www.qt.io"),
+                                    make("io.qt.Linguist", "Qt Linguist", "https://www.qt.io"),
+                                    make("com.usebottles.bottles", "Bottles", "https://usebottles.com")};
+        const Flathub::Matcher matcher(apps);
+        auto pkg = [](const QString &name, const QString &url) {
+            Package p;
+            p.name = name;
+            p.url = url;
+            p.source = Source::Aur;
+            return p;
+        };
+        // Tier 1: a homepage only one app has, and names that agree.
+        QCOMPARE(matcher.match(pkg("obsidian-appimage", "http://www.obsidian.md")), 0);
+        // A vendor homepage shared by several apps never matches on its own.
+        QCOMPARE(matcher.match(pkg("qt6-tools-extra", "https://qt.io/")), -1);
+        // Something else from the same homepage (a language pack): no.
+        QCOMPARE(matcher.match(pkg("obsidian-i18n-de", "https://obsidian.md")), -1);
+        // A unique homepage but a different name: no.
+        QCOMPARE(matcher.match(pkg("wine-helper", "https://usebottles.com")), -1);
+        // Tier 2: the name without its AUR suffix is one app's id tail.
+        QCOMPARE(matcher.match(pkg("bottles-git", "https://github.com/bottlesdevs/Bottles")), 3);
+        QCOMPARE(Flathub::normalizeUrl("HTTPS://www.Example.org/app.git/"), QString("example.org/app"));
+        QCOMPARE(Flathub::stripSuffix("foo-bin-git"), QString("foo"));
+        QVERIFY(Flathub::isDevelopmentBuild("bottles-git"));
+        QVERIFY(!Flathub::isDevelopmentBuild("bottles-bin"));
+    }
+
+    void catalogEnrichesAndCuratesTheAur() {
+        Catalog c;
+        c.build(syncLine("extra", "firefox", "158-1", "Browser") + syncLine("extra", "foo", "1-1", "Foo"), {}, {"extra"},
+                {app("org.mozilla.firefox", "Firefox", {"firefox"}, {"Network"})});
+        auto aur = [](const QString &name, double popularity, const QString &url = {}) {
+            Package p;
+            p.name = name;
+            p.source = Source::Aur;
+            p.url = url;
+            p.aur.known = true;
+            p.aur.popularity = popularity;
+            return p;
+        };
+        c.mergeAur({aur("bottles", 1.0), aur("bottles-git", 0.2), aur("firefox-esr", 0.5, "https://mozilla.org/firefox"),
+                    aur("unused-thing", 0), aur("something-debug", 1), aur("foo-git", 0.3), aur("lonely-git", 0.3),
+                    aur("bar", 0.5), aur("bar-git", 0.3)});
+        AppData bottles;
+        bottles.id = "com.usebottles.bottles";
+        bottles.name = "Bottles";
+        bottles.categories = {"Utility"};
+        bottles.screenshots = {"https://s/1.png"};
+        AppData firefox;
+        firefox.id = "org.mozilla.firefox";
+        firefox.name = "Firefox";
+        firefox.homepage = "https://mozilla.org/firefox";
+        c.enrichFromFlathub({bottles, firefox});
+        c.curate();
+
+        // Both Bottles packages share one borrowed listing.
+        const int bottlesListing = c.listingOf(c.findPackage("bottles", Source::Aur));
+        QCOMPARE(c.listingOf(c.findPackage("bottles-git", Source::Aur)), bottlesListing);
+        QVERIFY(c.listings()[bottlesListing].rich);
+        QCOMPARE(c.listings()[bottlesListing].borrowedFrom, QString("flathub"));
+        // Firefox ESR joins Arch's own Firefox listing rather than copying it.
+        QCOMPARE(c.listingOf(c.findPackage("firefox-esr", Source::Aur)), c.findListing("org.mozilla.firefox"));
+
+        auto curated = [&](const QString &name) { return c.listings()[c.listingOf(c.findPackage(name, Source::Aur))].curated; };
+        QVERIFY(!curated("unused-thing")); // nobody uses it
+        QVERIFY(!curated("something-debug"));
+        // A dev build of a repo package is another source for that package.
+        QCOMPARE(c.listingOf(c.findPackage("foo-git", Source::Aur)), c.listingOf(c.findPackage("foo")));
+        QVERIFY(!curated("bar-git")); // a dev build whose release is on the AUR too
+        QVERIFY(curated("bar"));
+        QVERIFY(curated("lonely-git")); // a dev build with no stable sibling
+    }
+
+    void installedAppsDescribeThemselves() {
+        const AppData app = LocalApps::parseDesktop("[Desktop Entry]\nType=Application\nName=Vopono\nName[da]=X\n"
+                                                    "Comment=VPN namespaces\nIcon=vopono\nCategories=Network;\n"
+                                                    "[Desktop Action new]\nName=Other\n");
+        QCOMPARE(app.name, QString("Vopono"));
+        QCOMPARE(app.summary, QString("VPN namespaces"));
+        QCOMPARE(app.icon, QString("image://icon/vopono"));
+        QCOMPARE(app.categories, QStringList{"Network"});
+        QVERIFY(LocalApps::parseDesktop("[Desktop Entry]\nName=Hidden\nNoDisplay=true\n").name.isEmpty());
+
+        Catalog c;
+        c.build({}, localLine("vopono-bin", "1-1"), {"extra"}, {}, {{"vopono-bin", app}});
+        const Listing &l = c.listings()[c.listingOf(c.findPackage("vopono-bin", Source::Aur))];
+        QCOMPARE(l.name, QString("Vopono"));
+        QCOMPARE(l.borrowedFrom, QString("local"));
+        QVERIFY(l.rich);
+    }
+
+    void aurDependenciesResolveFromTheList() {
+        QTemporaryDir dir;
+        Backend::Options o;
+        o.readSystem = false;
+        o.stateDirectory = dir.path() + "/state";
+        o.runtimeDirectory = dir.path() + "/run";
+        o.settingsPath = dir.path() + "/aisle.conf";
+        o.cacheDirectory = dir.path() + "/cache";
+        Backend backend(o);
+        backend.loadSnapshot(snapshot(syncLine("extra", "gtk3", "3-1", "GTK"), {}), {});
+        backend.setAurEnabled(true);
+        auto aur = [](const QString &name, const QStringList &depends, const QStringList &make = {},
+                      const QStringList &provides = {}) {
+            Package p;
+            p.name = name;
+            p.pkgbase = name;
+            p.source = Source::Aur;
+            p.aur.known = true;
+            p.aur.detailed = true;
+            p.aur.pkgbase = name;
+            p.aur.popularity = 1;
+            p.aur.depends = depends;
+            p.aur.makeDepends = make;
+            p.provides = provides;
+            return p;
+        };
+        // app needs gtk3 (repos), libthing (provided by libthing-git, AUR),
+        // and builds with buildtool (AUR), which needs ghost (nowhere).
+        backend.setAurIndex({aur("app", {"gtk3", "libthing>=2"}, {"buildtool"}),
+                             aur("libthing-git", {}, {}, {"libthing=2.1"}), aur("buildtool", {"ghost"})},
+                            {});
+        QVERIFY(backend.aurIndexReady());
+        backend.setQuery("app");
+        backend.selectListing("aur:app");
+        QVERIFY(backend.toggleSelected());
+        const QVariantMap plan = backend.queuePlan();
+        QCOMPARE(plan.value("reviews").toStringList(), (QStringList{"app", "libthing-git", "buildtool"}));
+        bool missingNoted = false;
+        for (const QVariant &n : plan.value("notes").toList())
+            missingNoted |= n.toMap().value("names").toString() == "ghost";
+        QVERIFY(missingNoted);
     }
 
     // --- AUR ----------------------------------------------------------------

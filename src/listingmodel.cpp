@@ -1,6 +1,7 @@
 #include "listingmodel.h"
 
 #include <algorithm>
+#include <cmath>
 
 QHash<int, QByteArray> ListingModel::roleNames() const {
     return {{IdRole, "listingId"},   {NameRole, "name"},       {SummaryRole, "summary"},
@@ -49,10 +50,13 @@ ListingModel::Facts ListingModel::facts(int li) const {
         if (!visible(pkg, m_filter.aur))
             continue;
         f.visible = true;
+        f.omarchy |= pkg.source == Source::Omarchy;
+        f.anyExplicit |= pkg.installed && pkg.explicitInstall;
+        if (!m_filter.source.isEmpty() && sourceKey(pkg.source) != m_filter.source)
+            continue;
+        f.source = true;
         f.installed |= pkg.installed;
         f.explicitInstalled |= pkg.installed && pkg.explicitInstall;
-        f.omarchy |= pkg.source == Source::Omarchy;
-        f.source |= m_filter.source.isEmpty() || sourceKey(pkg.source) == m_filter.source;
     }
     return f;
 }
@@ -82,6 +86,9 @@ bool ListingModel::matches(int li) const {
     // A search looks through everything, whatever the category.
     if (!m_filter.query.trimmed().isEmpty())
         return true;
+    // Browsing leaves out the AUR's long tail.
+    if (!l.curated)
+        return false;
     if (m_filter.category == "all")
         return true;
     if (m_filter.category == "omarchy")
@@ -102,11 +109,11 @@ QHash<QString, int> ListingModel::categoryCounts() const {
             continue;
         // The Installed tab's count ignores the filters: it's how many apps
         // you have.
-        if (f.explicitInstalled)
+        if (f.anyExplicit)
             ++counts["@installed"];
-        if (!f.source || !passesState(li, f))
-            continue;
         const Listing &l = listings[li];
+        if (!f.source || !passesState(li, f) || !l.curated)
+            continue;
         ++counts["all"];
         if (f.omarchy)
             ++counts["omarchy"];
@@ -128,21 +135,45 @@ void ListingModel::refresh() {
     if (m_catalog) {
         const auto &listings = m_catalog->listings();
         QVector<QPair<int, int>> scored;
+        QHash<int, int> votes; // listing -> its most-voted AUR package's votes
+        const bool ranked = !m_filter.query.trimmed().isEmpty();
+        const bool byVotes = !ranked && m_filter.source == "aur";
         for (int i = 0; i < listings.size(); ++i) {
             if (!matches(i))
                 continue;
             const Listing &l = listings[i];
             QStringList names;
-            for (const int p : l.packages)
-                names << m_catalog->packages()[p].name;
-            const int s = Catalog::score(l, m_filter.query, names);
-            if (s > 0)
-                scored << qMakePair(s, i);
+            bool fromRepos = false;
+            int mostVotes = -1;
+            for (const int p : l.packages) {
+                const Package &pkg = m_catalog->packages()[p];
+                names << pkg.name;
+                if (!visible(pkg, m_filter.aur))
+                    continue;
+                if (pkg.source == Source::Aur)
+                    mostVotes = std::max(mostVotes, pkg.aur.votes);
+                else
+                    fromRepos = true;
+            }
+            int s = Catalog::score(l, m_filter.query, names);
+            if (s <= 0)
+                continue;
+            // Within a match tier, prefer the repos, then well-used AUR
+            // packages over the long tail of unused ones.
+            if (ranked)
+                s += fromRepos ? 25 : mostVotes > 0 ? std::min(35, int(7 * std::log10(1.0 + mostVotes))) : 0;
+            if (byVotes)
+                votes.insert(i, mostVotes);
+            scored << qMakePair(s, i);
         }
-        const bool ranked = !m_filter.query.trimmed().isEmpty();
         std::sort(scored.begin(), scored.end(), [&](const QPair<int, int> &a, const QPair<int, int> &b) {
             if (ranked && a.first != b.first)
                 return a.first > b.first;
+            if (byVotes) {
+                const int va = votes.value(a.second), vb = votes.value(b.second);
+                if (va != vb)
+                    return va > vb;
+            }
             const Listing &x = listings[a.second], &y = listings[b.second];
             if (!ranked && x.rich != y.rich)
                 return x.rich;
@@ -155,11 +186,8 @@ void ListingModel::refresh() {
         m_rows.reserve(scored.size());
         for (const auto &s : scored) {
             m_rows << s.second;
-            for (const int p : listings[s.second].packages)
-                if (m_catalog->packages()[p].installed) {
-                    ++m_installed;
-                    break;
-                }
+            if (facts(s.second).installed)
+                ++m_installed;
         }
     }
     endResetModel();

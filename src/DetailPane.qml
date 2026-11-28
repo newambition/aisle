@@ -336,9 +336,29 @@ Rectangle {
                 }
             }
             Text {
+                Layout.fillWidth: true
                 visible: shots.visible
-                text: qsTr("Screenshots come from the app's developers. Press P to view them larger.")
-                color: ui.faint
+                wrapMode: Text.WordWrap
+                text: pane.app && pane.app.borrowedFrom === "flathub"
+                      ? qsTr("Icon, screenshots and description from Flathub, matched to this AUR package. The AUR build may look or work differently. Press P to view them larger.")
+                      : qsTr("Screenshots come from the app's developers. Press P to view them larger.")
+                color: pane.app && pane.app.borrowedFrom === "flathub" ? ui.warn : ui.faint
+                font.pixelSize: 11
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: !!pane.app && pane.app.borrowedFrom === "flathub" && !shots.visible
+                wrapMode: Text.WordWrap
+                text: qsTr("Icon and description from Flathub, matched to this AUR package. The AUR build may look or work differently.")
+                color: ui.warn
+                font.pixelSize: 11
+            }
+            Text {
+                Layout.fillWidth: true
+                visible: !!pane.pkg && pane.pkg.development && !!pane.app && pane.app.borrowedFrom === "flathub"
+                wrapMode: Text.WordWrap
+                text: qsTr("This is a development build, so it can differ from the release these pictures show.")
+                color: ui.warn
                 font.pixelSize: 11
             }
 

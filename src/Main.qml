@@ -661,6 +661,10 @@ ApplicationWindow {
                             if (backend.databaseTime && !isNaN(backend.databaseTime.getTime()))
                                 parts.push(qsTr("Package lists from %1").arg(backend.databaseTime.toLocaleDateString(Qt.locale(), Locale.ShortFormat)))
                             if (backend.richLoading) parts.push(qsTr("Loading app details…"))
+                            if (backend.aurListLoading) parts.push(qsTr("Loading the AUR's package list…"))
+                            else if (backend.aurEnabled && backend.aurListSize > 0)
+                                parts.push(qsTr("AUR list: %Ln packages", "", backend.aurListSize))
+                            if (backend.verifying) parts.push(qsTr("Checking the AUR for changes since your review…"))
                             if (backend.aurError.length) parts.push(qsTr("AUR: %1").arg(backend.aurError))
                             return parts.join("   ·   ")
                         }

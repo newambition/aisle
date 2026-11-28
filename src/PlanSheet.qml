@@ -23,10 +23,11 @@ Rectangle {
     function close() { kind = ""; win.focusSurface() }
     function run() {
         if (blockers.length) return
-        const ok = kind === "update" ? backend.runUpdate() : backend.runQueue()
+        // Aisle first confirms reviewed AUR packages haven't changed, then the
+        // shelf opens when the first step starts.
+        kind === "update" ? backend.runUpdate() : backend.runQueue()
         kind = ""
-        if (ok) win.shelfOpen = true
-        else win.focusSurface()
+        win.focusSurface()
     }
     function review() {
         const which = kind

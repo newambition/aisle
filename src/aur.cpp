@@ -10,6 +10,10 @@
 #include <QUrlQuery>
 #include <QXmlStreamReader>
 #include <memory>
+#include <QDir>
+#include <QFileInfo>
+#include <QSaveFile>
+#include <zlib.h>
 
 namespace {
 
@@ -52,35 +56,84 @@ QVector<Package> AurClient::parseRpc(const QByteArray &json, bool detailed, QStr
     }
     QVector<Package> packages;
     for (const QJsonValue &value : root.value("results").toArray()) {
-        const QJsonObject o = value.toObject();
-        Package p;
-        p.name = o.value("Name").toString();
-        p.source = Source::Aur;
-        p.repo = "aur";
-        p.version = o.value("Version").toString();
-        p.description = o.value("Description").toString();
-        p.url = o.value("URL").toString();
-        p.pkgbase = o.value("PackageBase").toString();
-        p.licenses = toStrings(o.value("License"));
-        p.provides = toStrings(o.value("Provides"));
-        p.aur.known = true;
-        p.aur.detailed = detailed;
-        p.aur.pkgbase = p.pkgbase;
-        p.aur.version = p.version;
-        p.aur.maintainer = o.value("Maintainer").toString();
-        p.aur.votes = o.value("NumVotes").toInt();
-        p.aur.popularity = o.value("Popularity").toDouble();
-        p.aur.outOfDate = o.value("OutOfDate").isDouble() ? qint64(o.value("OutOfDate").toDouble()) : 0;
-        p.aur.lastModified = qint64(o.value("LastModified").toDouble());
-        p.aur.firstSubmitted = qint64(o.value("FirstSubmitted").toDouble());
-        p.aur.depends = toStrings(o.value("Depends"));
-        p.aur.makeDepends = toStrings(o.value("MakeDepends"));
-        p.depends = p.aur.depends;
-        p.optDepends = toStrings(o.value("OptDepends"));
+        const Package p = packageFromJson(value.toObject(), detailed);
         if (!p.name.isEmpty())
             packages << p;
     }
     return packages;
+}
+
+QVector<Package> AurClient::parseMetadata(const QByteArray &json, QString *error) {
+    QJsonParseError parseError;
+    const QJsonDocument document = QJsonDocument::fromJson(json, &parseError);
+    if (parseError.error != QJsonParseError::NoError || !document.isArray()) {
+        if (error)
+            *error = QCoreApplication::translate("Aur", "The AUR's package list couldn't be read.");
+        return {};
+    }
+    const QJsonArray array = document.array();
+    QVector<Package> packages;
+    packages.reserve(array.size());
+    for (const QJsonValue &value : array) {
+        // The extended dump carries dependencies, so its entries are as
+        // complete as an info call.
+        const Package p = packageFromJson(value.toObject(), true);
+        if (!p.name.isEmpty())
+            packages << p;
+    }
+    return packages;
+}
+
+QByteArray AurClient::gunzipFile(const QString &path, QString *error) {
+    gzFile file = gzopen(QFile::encodeName(path).constData(), "rb");
+    if (!file) {
+        if (error)
+            *error = QCoreApplication::translate("Aur", "The AUR's package list couldn't be read.");
+        return {};
+    }
+    QByteArray out;
+    char buffer[1 << 16];
+    int n = 0;
+    while ((n = gzread(file, buffer, sizeof buffer)) > 0)
+        out.append(buffer, n);
+    const bool failed = n < 0;
+    gzclose(file);
+    if (failed) {
+        if (error)
+            *error = QCoreApplication::translate("Aur", "The AUR's package list couldn't be read.");
+        return {};
+    }
+    return out;
+}
+
+Package AurClient::packageFromJson(const QJsonObject &o, bool detailed) {
+    Package p;
+    p.name = o.value("Name").toString();
+    p.source = Source::Aur;
+    p.repo = "aur";
+    p.version = o.value("Version").toString();
+    p.description = o.value("Description").toString();
+    p.url = o.value("URL").toString();
+    p.pkgbase = o.value("PackageBase").toString();
+    p.licenses = toStrings(o.value("License"));
+    p.provides = toStrings(o.value("Provides"));
+    p.aur.known = true;
+    p.aur.detailed = detailed;
+    p.aur.pkgbase = p.pkgbase;
+    p.aur.version = p.version;
+    p.aur.maintainer = o.value("Maintainer").toString();
+    p.aur.votes = o.value("NumVotes").toInt();
+    p.aur.popularity = o.value("Popularity").toDouble();
+    p.aur.outOfDate = o.value("OutOfDate").isDouble() ? qint64(o.value("OutOfDate").toDouble()) : 0;
+    p.aur.lastModified = qint64(o.value("LastModified").toDouble());
+    p.aur.firstSubmitted = qint64(o.value("FirstSubmitted").toDouble());
+    p.aur.depends = toStrings(o.value("Depends"));
+    // yay installs check dependencies too, so they count as build ones.
+    p.aur.makeDepends = toStrings(o.value("MakeDepends")) + toStrings(o.value("CheckDepends"));
+    p.keywords = toStrings(o.value("Keywords"));
+    p.depends = p.aur.depends;
+    p.optDepends = toStrings(o.value("OptDepends"));
+    return p;
 }
 
 QString AurClient::parseAtomHead(const QByteArray &xml) {

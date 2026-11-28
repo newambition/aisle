@@ -268,5 +268,23 @@
   "%Ln packages": {
     "one": "%Ln pakke",
     "other": "%Ln pakker"
-  }
+  },
+  "Icon, screenshots and description from Flathub, matched to this AUR package. The AUR build may look or work differently. Press P to view them larger.": "Ikon, skærmbilleder og beskrivelse fra Flathub, matchet til denne AUR-pakke. AUR-bygningen kan se anderledes ud eller virke anderledes. Tryk P for at se dem større.",
+  "Icon and description from Flathub, matched to this AUR package. The AUR build may look or work differently.": "Ikon og beskrivelse fra Flathub, matchet til denne AUR-pakke. AUR-bygningen kan se anderledes ud eller virke anderledes.",
+  "This is a development build, so it can differ from the release these pictures show.": "Dette er en udviklingsversion, så den kan afvige fra den udgivelse, billederne viser.",
+  "Loading the AUR's package list…": "Indlæser AUR's pakkeliste…",
+  "AUR list: %Ln packages": {
+    "one": "AUR-liste: %Ln pakke",
+    "other": "AUR-liste: %Ln pakker"
+  },
+  "Checking the AUR for changes since your review…": "Tjekker AUR for ændringer siden din gennemgang…",
+  "The AUR's package list couldn't be read.": "AUR's pakkeliste kunne ikke læses.",
+  "Couldn't download the AUR's package list: %1": "Kunne ikke hente AUR's pakkeliste: %1",
+  "Couldn't refresh the AUR's package list to check for last-minute changes: %1": "Kunne ikke opdatere AUR's pakkeliste for at tjekke for ændringer i sidste øjeblik: %1",
+  "The AUR's package list was empty.": "AUR's pakkeliste var tom.",
+  "New AUR changes arrived for %1. Review them, then update.": "Der er kommet nye AUR-ændringer til %1. Gennemgå dem, og opdatér derefter.",
+  "git isn't installed, so Aisle can't confirm the AUR packages you reviewed haven't changed.": "git er ikke installeret, så Aisle kan ikke bekræfte, at de AUR-pakker, du gennemgik, ikke er ændret.",
+  "%1 changed on the AUR since you reviewed it. Review it again, then run.": "%1 er ændret i AUR, siden du gennemgik den. Gennemgå den igen, og kør derefter.",
+  "Couldn't confirm with the AUR that %1 hasn't changed since your review. Try again.": "Kunne ikke bekræfte hos AUR, at %1 ikke er ændret siden din gennemgang. Prøv igen.",
+  "Couldn't save %1.": "Kunne ikke gemme %1."
 }

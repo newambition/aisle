@@ -24,7 +24,9 @@ public:
 
     bool checking() const { return m_checking; }
     // installedAur: foreign packages as name -> {version, pkgbase}.
-    void check(const QHash<QString, QPair<QString, QString>> &installedAur);
+    // With the AUR's package list (aurIndex), AUR updates are compared
+    // locally; without it, the AUR's API is asked.
+    void check(const QHash<QString, QPair<QString, QString>> &installedAur, const QVector<Package> *aurIndex = nullptr);
 
     static QVector<UpdateItem> parseCheckupdates(const QByteArray &text);
     static QVector<UpdateItem> compareAur(const QHash<QString, QPair<QString, QString>> &installed,

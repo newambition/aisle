@@ -9,6 +9,8 @@
 #include <QSettings>
 #include <QtConcurrent>
 
+#include "flathub.h"
+#include "localapps.h"
 #include "steprunner.h"
 #include "system.h"
 
@@ -24,6 +26,15 @@ SystemSnapshot readSystem() {
         s.syncText = System::runCommand(expac, Catalog::syncArguments(), &code);
         s.localText = System::runCommand(expac, Catalog::localArguments(), &code);
     }
+    // Installed AUR packages: what their own files say about them.
+    QSet<QString> synced;
+    for (const Package &p : Catalog::parseSync(s.syncText))
+        synced.insert(p.name);
+    QStringList foreign;
+    for (const Package &p : Catalog::parseLocal(s.localText))
+        if (!synced.contains(p.name))
+            foreign << p.name;
+    s.installedApps = LocalApps::read(foreign);
     s.repoOrder = System::repoOrder();
     s.channel = System::channel();
     s.mirror = System::mirror();
@@ -46,10 +57,26 @@ QString queueKey(const QString &name, Source source) {
     return sourceKey(source) + ':' + name;
 }
 
+QString cacheDirectoryFor(const Backend::Options &options) {
+    return options.cacheDirectory.isEmpty() ? CachedFile::cacheDirectory() : options.cacheDirectory;
+}
+
+QDateTime modified(const QString &path) {
+    return QFileInfo(path).lastModified();
+}
+
 } // namespace
 
 Backend::Backend(const Options &options, QObject *parent)
-    : QObject(parent), m_options(options), m_reviews(options.stateDirectory.isEmpty()
+    : QObject(parent), m_options(options),
+      // The AUR regenerates its list every few minutes; a copy under six
+      // hours old is plenty for browsing. Flathub's changes a few times a day.
+      m_aurDump(QUrl("https://aur.archlinux.org/packages-meta-ext-v1.json.gz"),
+                cacheDirectoryFor(options) + "/packages-meta-ext-v1.json.gz", 6 * 3600),
+      m_flathubCatalogue(QUrl(Flathub::catalogueUrl()),
+                         cacheDirectoryFor(options) + "/flathub-appstream-" + Flathub::architecture() + ".xml.gz",
+                         24 * 3600),
+      m_reviews(options.stateDirectory.isEmpty()
                                                          ? QString()
                                                          : options.stateDirectory + "/aur-reviews.json"),
       m_runner(options.program,
@@ -106,6 +133,48 @@ Backend::Backend(const Options &options, QObject *parent)
                 emit aurStateChanged();
                 refilter();
             });
+    auto fetched = [this](bool changed, const QString &error) {
+        // A failed refresh keeps the last copy; only a missing one is a
+        // problem worth reporting.
+        if (!error.isEmpty() && !m_aurDump.exists())
+            m_aurError = tr("Couldn't download the AUR's package list: %1").arg(error);
+        if (m_aurDump.busy() || m_flathubCatalogue.busy())
+            return;
+        const bool stale = m_aurDump.exists() &&
+                           (!aurIndexReady() || modified(m_aurDump.path()) > m_aurListLoaded ||
+                            (m_flathubCatalogue.exists() && modified(m_flathubCatalogue.path()) > m_flathubLoaded));
+        if (changed || stale) {
+            loadAurIndex();
+            return;
+        }
+        m_aurListLoading = false;
+        emit aurStateChanged();
+        if (!m_pendingRun.isEmpty())
+            verifyAndRun(m_pendingRun);
+    };
+    connect(&m_aurDump, &CachedFile::finished, this, [this, fetched](bool changed, const QString &error) {
+        // An update must see the AUR as it is now; an old copy could hide a
+        // change yay would build without a review.
+        if (!error.isEmpty() && m_pendingRun == "update") {
+            m_aurListLoading = false;
+            emit aurStateChanged();
+            abortRun(tr("Couldn't refresh the AUR's package list to check for last-minute changes: %1").arg(error));
+            return;
+        }
+        fetched(changed, error);
+    });
+    connect(&m_flathubCatalogue, &CachedFile::finished, this, fetched);
+    connect(&m_aurIndexWatcher, &QFutureWatcher<AurIndex>::finished, this, [this] {
+        const AurIndex index = m_aurIndexWatcher.result();
+        m_aurListLoading = false;
+        if (index.packages.isEmpty())
+            m_aurError = index.error.isEmpty() ? tr("The AUR's package list was empty.") : index.error;
+        else
+            setAurIndex(index.packages, index.flathub);
+        emit aurStateChanged();
+        if (!m_pendingRun.isEmpty())
+            verifyAndRun(m_pendingRun);
+    });
     connect(&m_aurInfo, &AurClient::infoFinished, this,
             [this](const QString &tag, const QVector<Package> &packages, const QString &error) {
                 for (const Package &p : packages)
@@ -263,16 +332,22 @@ void Backend::applySnapshot() {
     for (const Package &p : m_catalog.packages())
         if (p.source == Source::Aur && p.installed && !m_aurSeen.contains(p.name))
             foreign << p.name;
-    if (!foreign.isEmpty() && m_options.readSystem)
+    // With the AUR on, its package list brings these; otherwise ask once.
+    if (!foreign.isEmpty() && m_options.readSystem && !m_filter.aur)
         m_aurInfo.info(foreign, "foreign");
+    ensureAurIndex();
     // Pending updates show in the Updates tab's badge from the start.
     if (m_options.readSystem && !m_updatesCheckedAt.isValid() && !m_updates.checking())
         QTimer::singleShot(2000, this, &Backend::checkUpdates);
 }
 
 void Backend::rebuildCatalog() {
-    m_catalog.build(m_system.syncText, m_system.localText, m_system.repoOrder, m_apps);
+    m_catalog.build(m_system.syncText, m_system.localText, m_system.repoOrder, m_apps, m_system.installedApps);
+    m_catalog.mergeAur(m_aurList);
+    // Answers from the AUR's API (the fallback) are newer than the list.
     m_catalog.mergeAur(m_aurSeen.values());
+    m_catalog.enrichFromFlathub(m_flathubApps);
+    m_catalog.curate();
     m_databaseAhead = m_catalog.databaseAhead();
     // Queued installs that are now installed (or removals now gone) are done.
     QVector<Queue::Item> done;
@@ -335,7 +410,9 @@ void Backend::setQuery(const QString &query) {
     emit queryChanged();
     m_selectedId.clear();
     refilter();
-    if (m_filter.aur && query.trimmed().size() >= 2 && m_options.readSystem) {
+    // With the AUR's package list loaded, the search above already covered
+    // the AUR; the API is only asked when the list isn't there.
+    if (m_filter.aur && !aurIndexReady() && query.trimmed().size() >= 2 && m_options.readSystem) {
         m_aurBusy = true;
         emit aurStateChanged();
         m_aurDebounce.start();
@@ -365,7 +442,8 @@ void Backend::setAurEnabled(bool enabled) {
     emit aurEnabledChanged();
     emit aurStateChanged();
     refilter();
-    if (enabled && m_filter.query.trimmed().size() >= 2 && m_options.readSystem)
+    ensureAurIndex();
+    if (enabled && !aurIndexReady() && m_filter.query.trimmed().size() >= 2 && m_options.readSystem)
         searchAur();
 }
 
@@ -403,6 +481,93 @@ bool Backend::clearFilters() {
     emit filtersChanged();
     refilter();
     return true;
+}
+
+void Backend::ensureAurIndex() {
+    if (!m_filter.aur || !m_options.readSystem || m_aurListLoading || m_system.syncText.isEmpty())
+        return;
+    const bool dump = m_aurDump.refresh(), flathub = m_flathubCatalogue.refresh();
+    if (dump || flathub) {
+        m_aurListLoading = true;
+        emit aurStateChanged();
+        return;
+    }
+    // Nothing to download: load the copies if they're newer than what's in.
+    if (m_aurDump.exists() &&
+        (!aurIndexReady() || modified(m_aurDump.path()) > m_aurListLoaded ||
+         (m_flathubCatalogue.exists() && modified(m_flathubCatalogue.path()) > m_flathubLoaded)))
+        loadAurIndex();
+}
+
+void Backend::loadAurIndex() {
+    if (m_aurIndexWatcher.isRunning() || !m_aurDump.exists())
+        return;
+    m_aurListLoading = true;
+    emit aurStateChanged();
+    const QString dumpPath = m_aurDump.path(), flathubPath = m_flathubCatalogue.path();
+    m_aurListLoaded = modified(dumpPath);
+    m_flathubLoaded = modified(flathubPath);
+    m_aurIndexWatcher.setFuture(QtConcurrent::run([dumpPath, flathubPath] {
+        AurIndex index;
+        const QByteArray json = AurClient::gunzipFile(dumpPath, &index.error);
+        if (index.error.isEmpty())
+            index.packages = AurClient::parseMetadata(json, &index.error);
+        // Flathub's catalogue is a bonus: without it AUR apps just get no
+        // pictures.
+        QString flathubError;
+        if (QFileInfo::exists(flathubPath)) {
+            const QByteArray xml = AurClient::gunzipFile(flathubPath, &flathubError);
+            if (flathubError.isEmpty())
+                index.flathub = Flathub::parseAppStream(xml, Flathub::iconBase());
+        }
+        return index;
+    }));
+}
+
+void Backend::setAurIndex(const QVector<Package> &packages, const QVector<AppData> &flathub) {
+    m_aurList = packages;
+    m_flathubApps = flathub;
+    m_aurError.clear();
+    rebuildCatalog();
+    // AUR updates come from the list too.
+    if (m_updatesCheckedAt.isValid()) {
+        m_aurUpdates = UpdateChecker::compareAur(installedAur(), m_aurList);
+        emit updatesChanged();
+        m_model.touch();
+    }
+    emit aurStateChanged();
+}
+
+void Backend::resolveLocally(const QString &root) {
+    // What yay would build from the AUR along with root: every dependency
+    // (run, build and check) that neither the repos nor the system provide.
+    m_dependencyBases.remove(root);
+    m_missingDependencies.remove(root);
+    const int rootIndex = m_catalog.findPackage(root, Source::Aur);
+    const QString rootBase = rootIndex >= 0 && !m_catalog.packages()[rootIndex].pkgbase.isEmpty()
+                                 ? m_catalog.packages()[rootIndex].pkgbase : root;
+    QStringList pending{root};
+    QSet<QString> seen{root};
+    for (int guard = 0; !pending.isEmpty() && guard < 500; ++guard) {
+        const QString name = pending.takeFirst();
+        const int p = m_catalog.findAurProvider(name);
+        if (p < 0) {
+            if (name != root && !m_missingDependencies[root].contains(name))
+                m_missingDependencies[root] << name;
+            continue;
+        }
+        const Package &pkg = m_catalog.packages()[p];
+        const QString base = pkg.pkgbase.isEmpty() ? pkg.name : pkg.pkgbase;
+        if (base != rootBase && !m_dependencyBases[root].contains(base))
+            m_dependencyBases[root] << base;
+        for (const QString &dependency : pkg.aur.depends + pkg.aur.makeDepends) {
+            const QString d = stripConstraint(dependency);
+            if (d.isEmpty() || seen.contains(d) || m_catalog.satisfiedWithoutAur(d))
+                continue;
+            seen.insert(d);
+            pending << d;
+        }
+    }
 }
 
 void Backend::searchAur() {
@@ -517,6 +682,7 @@ QVariantMap Backend::packageMap(int i) const {
                     {"optDepends", p.optDepends},
                     {"licenses", p.licenses},
                     {"shadows", p.shadows},
+                    {"development", Flathub::isDevelopmentBuild(p.name)},
                     {"update", update},
                     {"queued", q < 0 ? QString() : m_queue.items()[q].action == Queue::Action::Install ? "install" : "remove"}};
     if (p.source == Source::Aur) {
@@ -567,6 +733,7 @@ void Backend::rebuildSelected() {
                              {"homepage", l.homepage},
                              {"license", l.license},
                              {"rich", l.rich},
+                             {"borrowedFrom", l.borrowedFrom},
                              {"category", Catalog::categoryOf(l.categories)},
                              {"screenshots", l.screenshots},
                              {"thumbnails", l.thumbnails},
@@ -579,7 +746,8 @@ void Backend::rebuildSelected() {
 
 void Backend::requestDetail(int packageIndex) {
     const Package &p = m_catalog.packages()[packageIndex];
-    if (p.source != Source::Aur || !m_options.readSystem || m_detailRequested.contains(p.name))
+    // The AUR's package list already has everything the details show.
+    if (p.source != Source::Aur || !m_options.readSystem || aurIndexReady() || m_detailRequested.contains(p.name))
         return;
     if (p.aur.detailed)
         return;
@@ -616,10 +784,14 @@ bool Backend::toggleSelected() {
     const Queue::Action action = pkg.installed ? Queue::Action::Remove : Queue::Action::Install;
     const bool queuing = m_queue.indexOf(pkg.name, pkg.source) < 0;
     m_queue.toggle({pkg.name, pkg.source, action});
-    if (queuing && action == Queue::Action::Install && pkg.source == Source::Aur && m_options.readSystem) {
-        m_dependencyBases.remove(pkg.name);
-        m_missingDependencies.remove(pkg.name);
-        resolveDependencies(pkg.name, {pkg.name}, 0);
+    if (queuing && action == Queue::Action::Install && pkg.source == Source::Aur) {
+        if (aurIndexReady()) {
+            resolveLocally(pkg.name);
+        } else if (m_options.readSystem) {
+            m_dependencyBases.remove(pkg.name);
+            m_missingDependencies.remove(pkg.name);
+            resolveDependencies(pkg.name, {pkg.name}, 0);
+        }
     }
     queueChangedInternal();
     return true;
@@ -758,7 +930,7 @@ QVariantMap Backend::queuePlan() const {
     }
     if (planned.isEmpty())
         blockers << QVariantMap{{"kind", "empty"}};
-    if (m_runner.running())
+    if (m_runner.running() || verifying())
         blockers << QVariantMap{{"kind", "running"}};
     if (m_system.pacmanLocked)
         blockers << QVariantMap{{"kind", "locked"}};
@@ -791,7 +963,8 @@ bool Backend::runQueue() {
         if (item.source == Source::Aur && item.action == Queue::Action::Install)
             for (const QString &b : aurBasesFor(item.name))
                 m_runningReviews.insert(b, m_approved.value(b));
-    return m_runner.start("queue", queueSteps());
+    verifyAndRun("queue");
+    return true;
 }
 
 QVariantList Backend::updates() const {
@@ -818,7 +991,7 @@ QVariantList Backend::updates() const {
 void Backend::checkUpdates() {
     if (!m_options.readSystem || m_updates.checking())
         return;
-    m_updates.check(installedAur());
+    m_updates.check(installedAur(), aurIndexReady() ? &m_aurList : nullptr);
     emit updatesChanged();
 }
 
@@ -832,7 +1005,7 @@ QHash<QString, QPair<QString, QString>> Backend::installedAur() const {
 
 QVariantMap Backend::updatePlan() const {
     QVariantList blockers, notes;
-    if (m_runner.running())
+    if (m_runner.running() || verifying())
         blockers << QVariantMap{{"kind", "running"}};
     if (m_system.pacmanLocked)
         blockers << QVariantMap{{"kind", "locked"}};
@@ -857,16 +1030,134 @@ bool Backend::runUpdate() {
         return false;
     m_runningItems.clear();
     m_runningReviews.clear();
-    for (const UpdateItem &u : m_aurUpdates)
-        if (m_approved.contains(u.pkgbase))
-            m_runningReviews.insert(u.pkgbase, m_approved.value(u.pkgbase));
-    Step step;
-    step.kind = "update";
-    // Plain `omarchy update`, no -y: Omarchy's own confirmation and prompts
-    // appear in the shelf exactly as they would from the menu.
-    step.argv = {"omarchy", "update"};
-    step.requiresSudo = true;
-    return m_runner.start("update", {step});
+    verifyAndRun("update");
+    return true;
+}
+
+void Backend::verifyAndRun(const QString &kind) {
+    const bool resuming = m_pendingRun == kind;
+    if (!resuming) {
+        m_pendingRun = kind;
+        emit verifyingChanged();
+        emit queueChanged();
+        // Before an update, fetch the AUR's list again (a conditional request,
+        // so cheap when nothing changed): `omarchy update` builds whatever is
+        // newest on the AUR, not what an hours-old copy says.
+        if (kind == "update" && m_filter.aur && aurIndexReady() && !installedAur().isEmpty() &&
+            m_aurDump.refresh(true)) {
+            m_aurListLoading = true;
+            emit aurStateChanged();
+            return; // resumes when the list is in
+        }
+    }
+    if (m_aurListLoading)
+        return;
+
+    QHash<QString, QString> expected;
+    if (kind == "update") {
+        if (aurIndexReady()) {
+            m_aurUpdates = UpdateChecker::compareAur(installedAur(), m_aurList);
+            emit updatesChanged();
+        }
+        const QStringList pending = pendingReviewBases("update");
+        if (!pending.isEmpty()) {
+            abortRun(tr("New AUR changes arrived for %1. Review them, then update.").arg(pending.join(", ")));
+            return;
+        }
+        for (const UpdateItem &u : m_aurUpdates)
+            if (m_approved.contains(u.pkgbase))
+                expected.insert(u.pkgbase, m_approved.value(u.pkgbase));
+        m_runningReviews = expected;
+    } else {
+        expected = m_runningReviews;
+    }
+    if (expected.isEmpty()) {
+        checkHeads({});
+        return;
+    }
+    checkHeads(expected);
+}
+
+void Backend::checkHeads(const QHash<QString, QString> &expected) {
+    auto start = [this] {
+        const QString kind = m_pendingRun;
+        m_pendingRun.clear();
+        emit verifyingChanged();
+        if (kind == "queue") {
+            m_runner.start("queue", queueSteps());
+        } else {
+            Step step;
+            step.kind = "update";
+            // Plain `omarchy update`, no -y: Omarchy's own confirmation and
+            // prompts appear in the shelf exactly as from the menu.
+            step.argv = {"omarchy", "update"};
+            step.requiresSudo = true;
+            m_runner.start("update", {step});
+        }
+    };
+    if (expected.isEmpty()) {
+        start();
+        return;
+    }
+    // Each reviewed package's AUR head, straight from git, seconds before
+    // the build: the review covered exactly what will be built.
+    const QString git = System::findProgram("git");
+    if (git.isEmpty()) {
+        abortRun(tr("git isn't installed, so Aisle can't confirm the AUR packages you reviewed haven't changed."));
+        return;
+    }
+    m_headChecks = int(expected.size());
+    m_headProblems.clear();
+    m_headChanged.clear();
+    for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+        auto *process = new QProcess(this);
+        const QString base = it.key(), commit = it.value();
+        auto done = [this, process, base, commit, start](bool ok) {
+            if (process->property("done").toBool())
+                return;
+            process->setProperty("done", true);
+            process->deleteLater();
+            const QString head = QString::fromUtf8(process->readAllStandardOutput()).section('\t', 0, 0).trimmed();
+            if (!ok || head.size() != 40)
+                m_headProblems << base;
+            else if (head != commit)
+                m_headChanged << base;
+            if (--m_headChecks > 0)
+                return;
+            if (!m_headChanged.isEmpty()) {
+                for (const QString &b : m_headChanged)
+                    m_approved.remove(b);
+                emit queueChanged();
+                emit updatesChanged();
+                rebuildSelected();
+                abortRun(tr("%1 changed on the AUR since you reviewed it. Review it again, then run.").arg(m_headChanged.join(", ")));
+            } else if (!m_headProblems.isEmpty()) {
+                abortRun(tr("Couldn't confirm with the AUR that %1 hasn't changed since your review. Try again.").arg(m_headProblems.join(", ")));
+            } else {
+                start();
+            }
+        };
+        connect(process, &QProcess::finished, this, [process, done](int code, QProcess::ExitStatus status) {
+            done(status == QProcess::NormalExit && code == 0);
+        });
+        connect(process, &QProcess::errorOccurred, this, [done](QProcess::ProcessError) { done(false); });
+        process->setProcessEnvironment([] {
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            env.insert("GIT_TERMINAL_PROMPT", "0");
+            return env;
+        }());
+        process->start(git, {"ls-remote", QString("https://aur.archlinux.org/%1.git").arg(base), "HEAD"});
+        QTimer::singleShot(20000, process, [process] { process->kill(); });
+    }
+}
+
+void Backend::abortRun(const QString &message) {
+    m_pendingRun.clear();
+    m_runningItems.clear();
+    m_runningReviews.clear();
+    emit verifyingChanged();
+    emit queueChanged();
+    emit notify("failed", message);
 }
 
 void Backend::onFinished(const QString &kind, bool succeeded) {

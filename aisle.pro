@@ -6,12 +6,15 @@ TEMPLATE = app
 
 # AppStreamQt ships CMake files only, so link it directly.
 INCLUDEPATH += /usr/include/AppStreamQt
-LIBS += -lAppStreamQt
+LIBS += -lAppStreamQt -lz
 
 HEADERS += \
     src/appstreamdata.h \
     src/aur.h \
     src/backend.h \
+    src/cachedfile.h \
+    src/flathub.h \
+    src/localapps.h \
     src/catalog.h \
     src/cli.h \
     src/iconprovider.h \
@@ -32,6 +35,9 @@ SOURCES += \
     src/appstreamdata.cpp \
     src/aur.cpp \
     src/backend.cpp \
+    src/cachedfile.cpp \
+    src/flathub.cpp \
+    src/localapps.cpp \
     src/catalog.cpp \
     src/cli.cpp \
     src/iconprovider.cpp \

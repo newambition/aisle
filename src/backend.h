@@ -11,6 +11,7 @@
 
 #include "appstreamdata.h"
 #include "aur.h"
+#include "cachedfile.h"
 #include "catalog.h"
 #include "listingmodel.h"
 #include "queue.h"
@@ -26,6 +27,15 @@ struct SystemSnapshot {
     QDateTime databaseTime;
     bool expacMissing = false, pacmanLocked = false;
     QStringList missingHelpers;
+    // Installed AUR packages' own .desktop and metainfo data.
+    QHash<QString, AppData> installedApps;
+};
+
+// The AUR's package list and Flathub's catalogue, parsed off the GUI thread.
+struct AurIndex {
+    QVector<Package> packages;
+    QVector<AppData> flathub;
+    QString error;
 };
 
 // Aisle's state and work, exposed to QML as `backend`. QML lays out and binds
@@ -56,6 +66,9 @@ class Backend : public QObject {
     Q_PROPERTY(QStringList stateFilters READ stateFilters CONSTANT)
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY countsChanged)
     Q_PROPERTY(bool aurBusy READ aurBusy NOTIFY aurStateChanged)
+    Q_PROPERTY(bool aurListLoading READ aurListLoading NOTIFY aurStateChanged)
+    Q_PROPERTY(int aurListSize READ aurListSize NOTIFY aurStateChanged)
+    Q_PROPERTY(bool verifying READ verifying NOTIFY verifyingChanged)
     Q_PROPERTY(QString aurError READ aurError NOTIFY aurStateChanged)
     Q_PROPERTY(int currentRow READ currentRow WRITE setCurrentRow NOTIFY selectedChanged)
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
@@ -77,6 +90,7 @@ public:
         QString stateDirectory; // empty: ~/.local/state/aisle
         QString runtimeDirectory; // empty: $XDG_RUNTIME_DIR/aisle
         QString settingsPath; // empty: ~/.config/aisle/aisle.conf
+        QString cacheDirectory; // empty: ~/.cache/aisle
         QString language = "en";
         bool readSystem = true; // false in tests, which feed data in
     };
@@ -115,6 +129,16 @@ public:
     // Listings per category id under the current filters, and "@installed".
     QVariantMap counts() const { return m_counts; }
     bool aurBusy() const { return m_aurBusy; }
+    bool aurListLoading() const { return m_aurListLoading; }
+    int aurListSize() const { return int(m_aurList.size()); }
+    // Searches, details, dependencies and update checks come from the AUR's
+    // package list once it's loaded; the AUR's API is only the fallback.
+    bool aurIndexReady() const { return !m_aurList.isEmpty(); }
+    // Checking the AUR for changes made since the user's review, right
+    // before a run.
+    bool verifying() const { return !m_pendingRun.isEmpty(); }
+    // Tests (and the loader) hand the index over here.
+    void setAurIndex(const QVector<Package> &packages, const QVector<AppData> &flathub);
     QString aurError() const { return m_aurError; }
 
     int currentRow() const { return m_currentRow; }
@@ -187,6 +211,7 @@ signals:
     void queryChanged();
     void categoryChanged();
     void aurEnabledChanged();
+    void verifyingChanged();
     void filtersChanged();
     void countsChanged();
     void aurStateChanged();
@@ -205,6 +230,18 @@ private:
     void rebuildSelected();
     void queueChangedInternal();
     void searchAur();
+    // The AUR's full package list and Flathub's catalogue, so the AUR can be
+    // browsed and searched locally: downloaded only while the AUR is on,
+    // refreshed when the copy is over six hours old, never polled.
+    void ensureAurIndex();
+    void loadAurIndex();
+    void resolveLocally(const QString &root);
+    // Runs a queue or update after confirming, with `git ls-remote`, that no
+    // reviewed AUR package changed since its review.
+    void verifyAndRun(const QString &kind);
+    void checkHeads(const QHash<QString, QString> &expected);
+    void abortRun(const QString &message);
+    QStringList pendingReviewBasesFor(const QVector<UpdateItem> &aurUpdates) const;
     void requestDetail(int packageIndex);
     void resolveDependencies(const QString &root, const QStringList &names, int depth);
     QStringList pendingReviewBases(const QString &context) const;
@@ -237,7 +274,16 @@ private:
 
     AurClient m_aurSearch, m_aurInfo, m_aurReview;
     QTimer m_aurDebounce;
-    QHash<QString, Package> m_aurSeen; // every AUR package seen, merged into each rebuild
+    QHash<QString, Package> m_aurSeen; // AUR packages from searches and info, merged into each rebuild
+    CachedFile m_aurDump, m_flathubCatalogue;
+    QVector<Package> m_aurList; // the whole AUR, from its extended metadata dump
+    QVector<AppData> m_flathubApps;
+    QDateTime m_aurListLoaded, m_flathubLoaded; // the copies' times when loaded
+    bool m_aurListLoading = false;
+    QFutureWatcher<AurIndex> m_aurIndexWatcher;
+    QString m_pendingRun; // "queue" or "update" while verifying
+    int m_headChecks = 0;
+    QStringList m_headProblems, m_headChanged;
     bool m_aurBusy = false;
     QString m_aurError;
     QSet<QString> m_detailRequested;

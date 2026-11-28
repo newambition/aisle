@@ -33,11 +33,17 @@ pulls in what it needs and puts Aisle in the app launcher (`Super + Space`).
 - **Space** marks the selected app to install (or remove, when it's
   installed). Marks collect in a queue you can undo and redo. **Enter** shows
   the exact commands the queue will run, then runs them in the shelf.
-- **The AUR** is off by default. Turn it on with **A** to search it. An AUR
-  package shows its trust signals (maintainer, votes, last update, and
-  out-of-date, orphaned, stale or few-votes flags). Before anything builds,
-  you read its PKGBUILD and the rest of its build files, or what changed
-  since you last reviewed them. AUR packages it depends on are reviewed too.
+- **The AUR** is off by default. Turn it on with **A** and the whole AUR
+  becomes browsable and searchable, offline, from the AUR's own package
+  list. Browsing leaves out its long tail (unused packages, `-debug`
+  packages, and `-git` or `-nightly` builds of something that has a
+  release); a search still finds everything. AUR apps that are also on
+  Flathub borrow Flathub's icon, screenshots and description, labelled as
+  such. An AUR package shows its trust signals (maintainer, votes, last
+  update, and out-of-date, orphaned, stale or few-votes flags). Before
+  anything builds, you read its PKGBUILD and the rest of its build files, or
+  what changed since you last reviewed them. AUR packages it depends on are
+  reviewed too.
 - **Updates** always go through `omarchy update`, which takes a snapshot
   first. AUR updates with unreviewed changes hold it back until you review
   them or skip the review for that update.
@@ -118,10 +124,28 @@ arguments to the window that's already open.
   creates one, because Omarchy keeps only five and an extra one would push out
   the pre-update snapshots you might need.
 - **The catalogue** is read from pacman's local and sync databases (via
-  `expac`), Arch's AppStream data (`archlinux-appstream-data`, through
-  AppStreamQt), and the AUR web API. When two repos ship the same package
-  name (the Omarchy repo's `firefox` and Arch's), Aisle offers the one pacman
-  would install and says what it replaces.
+  `expac`) and Arch's AppStream data (`archlinux-appstream-data`, through
+  AppStreamQt). When two repos ship the same package name (the Omarchy
+  repo's `firefox` and Arch's), Aisle offers the one pacman would install and
+  says what it replaces. Installed AUR apps take their name, icon and
+  description from their own `.desktop` and metainfo files.
+- **The AUR** comes from its extended package list
+  (`packages-meta-ext-v1.json.gz`, about 15 MB): search, details, trust
+  signals, dependencies and update checks all run locally from it. Aisle
+  downloads it only while the AUR is on, when its copy is over six hours old,
+  as a conditional request, and backs off after failures; it never polls. The
+  AUR's API is only a fallback for when the list can't be loaded.
+- **Flathub's catalogue** (for your CPU architecture, about 11 MB, refreshed
+  daily while the AUR is on) supplies pictures for AUR apps. An AUR package
+  matches a Flathub app only when its homepage belongs to that one app and
+  the names agree, or when its name without `-bin`, `-git` and the like is
+  exactly the app's id. Shared vendor homepages never match on their own. No
+  favicons or other images are fetched from upstream sites.
+- **Right before an AUR build**, Aisle confirms nothing changed since your
+  review: before *Update everything* it fetches the AUR list again (stopping
+  if it can't), and for every reviewed package it compares the AUR's current
+  commit (`git ls-remote`) with the one you read. A difference stops the run
+  and asks for a new review.
 - **Theme and language** follow Omarchy live: the accent from
   `~/.local/state/omarchy/current/theme/colors.toml` (watched through the
   generation file, and re-read when the window regains focus), rounding from
@@ -138,6 +162,14 @@ Aisle writes only its own files:
 - `~/.local/state/aisle/state.json`: when Aisle was first opened, and whether
   that was from the companion plugin. Nothing is sent anywhere.
 - `~/.config/aisle/aisle.conf`: whether the AUR is on.
+- `~/.cache/aisle/`: the AUR's package list, Flathub's catalogue (each with
+  its ETag), and `http/`, an HTTP cache for icons and screenshots so each is
+  fetched once. Safe to delete.
+
+Aisle talks to `aur.archlinux.org` (the package list, build files for
+review, `git ls-remote`, and the API as a fallback) and, while the AUR is on,
+`dl.flathub.org` (catalogue, icons, screenshots). Arch's own AppStream
+screenshots load from the hosts their apps name.
 
 ## Companion plugin
 
@@ -163,6 +195,9 @@ bin/test       # Qt Test, offscreen
 - Arch's AppStream icons are JPEG XL, so the package also depends on
   `kimageformats` and `libjxl`. Aisle says so in the window if they're
   missing.
+- The AUR comes from its package list rather than the AUR's API, and
+  AUR apps borrow pictures from Flathub, which adds `dl.flathub.org` and
+  `~/.cache/aisle/` to what Aisle uses.
 
 ## Licence
 

@@ -72,8 +72,11 @@ signals:
     void countChanged();
 
 private:
+    // installed and explicitInstalled cover only the packages the source
+    // filter lets through; anyExplicit covers them all.
     struct Facts {
-        bool visible = false, explicitInstalled = false, installed = false, omarchy = false, source = false;
+        bool visible = false, explicitInstalled = false, installed = false, omarchy = false, source = false,
+             anyExplicit = false;
     };
     Facts facts(int listingIndex) const;
     bool passesState(int listingIndex, const Facts &f) const;

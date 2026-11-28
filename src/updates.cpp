@@ -70,7 +70,7 @@ QVector<UpdateItem> UpdateChecker::compareAur(const QHash<QString, QPair<QString
     return items;
 }
 
-void UpdateChecker::check(const QHash<QString, QPair<QString, QString>> &installedAur) {
+void UpdateChecker::check(const QHash<QString, QPair<QString, QString>> &installedAur, const QVector<Package> *aurIndex) {
     if (m_checking)
         return;
     m_checking = true;
@@ -82,6 +82,11 @@ void UpdateChecker::check(const QHash<QString, QPair<QString, QString>> &install
     m_installed = installedAur;
     const QString checkupdates = System::findProgram("checkupdates");
     m_process.start(checkupdates.isEmpty() ? "checkupdates" : checkupdates, {"--nocolor"});
+    if (aurIndex) {
+        m_aurUpdates = compareAur(installedAur, *aurIndex);
+        m_aurDone = true;
+        return;
+    }
     m_aur.info(installedAur.keys(), "updates");
 }
 

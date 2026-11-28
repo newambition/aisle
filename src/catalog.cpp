@@ -3,6 +3,7 @@
 #include <QRegularExpression>
 #include <algorithm>
 
+#include "flathub.h"
 #include "vercmp.h"
 
 QString sourceKey(Source source) {
@@ -118,7 +119,7 @@ QString Catalog::categoryOf(const QStringList &categories) {
 }
 
 void Catalog::build(const QByteArray &syncText, const QByteArray &localText, const QStringList &repoOrder,
-                    const QVector<AppData> &apps) {
+                    const QVector<AppData> &apps, const QHash<QString, AppData> &installedApps) {
     m_packages.clear();
     m_listings.clear();
     m_listingOf.clear();
@@ -205,6 +206,117 @@ void Catalog::build(const QByteArray &syncText, const QByteArray &localText, con
     for (int i = 0; i < m_packages.size(); ++i)
         if (!m_listingOf.contains(i))
             addListingForPackage(i, m_packages[i].source == Source::Aur ? "aur:" : "pkg:");
+
+    // Installed AUR apps describe themselves in their own .desktop and
+    // metainfo files; use those, so Installed shows their real icons.
+    for (auto it = installedApps.cbegin(); it != installedApps.cend(); ++it) {
+        const int p = m_byKey.value("aur:" + it.key(), -1);
+        const int li = p < 0 ? -1 : m_listingOf.value(p, -1);
+        if (li < 0)
+            continue;
+        Listing &l = m_listings[li];
+        const AppData &app = it.value();
+        if (!app.name.isEmpty())
+            l.name = app.name;
+        if (!app.summary.isEmpty())
+            l.summary = app.summary;
+        l.description = app.description;
+        l.developer = app.developer;
+        l.icon = app.icon;
+        if (!app.homepage.isEmpty())
+            l.homepage = app.homepage;
+        l.categories = app.categories;
+        l.screenshots = app.screenshots;
+        l.thumbnails = app.thumbnails;
+        l.rich = true;
+        l.borrowedFrom = "local";
+        l.haystack += ' ' + (app.name + ' ' + app.summary + ' ' + app.keywords.join(' ')).toLower();
+    }
+}
+
+void Catalog::enrichFromFlathub(const QVector<AppData> &flathub) {
+    if (flathub.isEmpty())
+        return;
+    const Flathub::Matcher matcher(flathub);
+    QHash<int, int> listingForApp; // Flathub app -> the listing that took it
+    // The same app in Arch's catalogue (same AppStream id) keeps its own
+    // listing; a matching AUR package becomes another source for it.
+    auto plainId = [](QString id) {
+        id = id.toLower();
+        if (id.endsWith(".desktop"))
+            id.chop(8);
+        return id;
+    };
+    QHash<QString, int> archListing;
+    for (int li = 0; li < m_listings.size(); ++li)
+        if (m_listings[li].rich && m_listings[li].borrowedFrom.isEmpty())
+            archListing.insert(plainId(m_listings[li].id), li);
+    for (int app = 0; app < flathub.size(); ++app) {
+        const int li = archListing.value(plainId(flathub[app].id), -1);
+        if (li >= 0)
+            listingForApp.insert(app, li);
+    }
+    for (int li = 0; li < m_listings.size(); ++li) {
+        Listing &l = m_listings[li];
+        if (l.rich || l.packages.size() != 1 || m_packages[l.packages.first()].source != Source::Aur)
+            continue;
+        const int p = l.packages.first();
+        const int app = matcher.match(m_packages[p]);
+        if (app < 0)
+            continue;
+        const auto taken = listingForApp.constFind(app);
+        if (taken != listingForApp.constEnd()) {
+            // Another AUR package of the same app: one listing, two sources.
+            Listing &target = m_listings[taken.value()];
+            target.packages << p;
+            target.haystack += ' ' + m_packages[p].name.toLower();
+            m_listingOf.insert(p, taken.value());
+            l.packages.clear();
+            continue;
+        }
+        const AppData &a = flathub[app];
+        l.name = a.name;
+        l.summary = a.summary.isEmpty() ? l.summary : a.summary;
+        l.description = a.description;
+        l.developer = a.developer;
+        l.icon = a.icon;
+        l.homepage = a.homepage.isEmpty() ? l.homepage : a.homepage;
+        l.license = a.license.isEmpty() ? l.license : a.license;
+        l.categories = a.categories;
+        l.screenshots = a.screenshots;
+        l.thumbnails = a.thumbnails;
+        l.rich = true;
+        l.borrowedFrom = "flathub";
+        l.haystack += ' ' + (a.name + ' ' + a.summary + ' ' + a.keywords.join(' ')).toLower();
+        listingForApp.insert(app, li);
+    }
+}
+
+void Catalog::curate() {
+    for (Listing &l : m_listings) {
+        l.curated = true;
+        bool aurOnly = !l.packages.isEmpty(), installed = false;
+        for (const int p : l.packages) {
+            aurOnly &= m_packages[p].source == Source::Aur;
+            installed |= m_packages[p].installed;
+        }
+        if (!aurOnly || installed)
+            continue;
+        if (l.borrowedFrom == "flathub") {
+            // A recognised desktop app, unless it's only a dev build of one.
+            continue;
+        }
+        const Package &p = m_packages[l.packages.first()];
+        const QString stable = Flathub::stripSuffix(p.name);
+        const bool devDuplicate = Flathub::isDevelopmentBuild(p.name) && stable != p.name.toLower() &&
+                                  (m_byName.contains(stable) || m_byName.contains(stable + "-bin"));
+        l.curated = p.aur.popularity > 0 && !p.name.endsWith("-debug") && !devDuplicate;
+    }
+}
+
+int Catalog::findAurProvider(const QString &name) const {
+    const int direct = m_byKey.value("aur:" + name, -1);
+    return direct >= 0 ? direct : m_aurProviders.value(name, -1);
 }
 
 int Catalog::addListingForPackage(int packageIndex, const QString &idPrefix) {
@@ -215,7 +327,7 @@ int Catalog::addListingForPackage(int packageIndex, const QString &idPrefix) {
     l.summary = p.description;
     l.homepage = p.url;
     l.license = p.licenses.join(", ");
-    l.haystack = (p.name + ' ' + p.description).toLower();
+    l.haystack = (p.name + ' ' + p.description + ' ' + p.keywords.join(' ')).toLower();
     l.packages << packageIndex;
     const int listingIndex = m_listings.size();
     m_listingIndex.insert(l.id, listingIndex);
@@ -228,6 +340,7 @@ void Catalog::index() {
     m_byKey.clear();
     m_byName.clear();
     m_provided.clear();
+    m_aurProviders.clear();
     for (int i = 0; i < m_packages.size(); ++i) {
         const Package &p = m_packages[i];
         m_byKey.insert(sourceKey(p.source) + ':' + p.name, i);
@@ -272,6 +385,8 @@ void Catalog::mergeAur(const QVector<Package> &aurPackages) {
         const int packageIndex = m_packages.size();
         m_packages << incoming;
         m_byKey.insert("aur:" + incoming.name, packageIndex);
+        for (const QString &provide : incoming.provides)
+            m_aurProviders.insert(stripConstraint(provide), packageIndex);
         if (!m_byName.contains(incoming.name))
             m_byName.insert(incoming.name, packageIndex);
 

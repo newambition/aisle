@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QPointer>
@@ -35,6 +36,11 @@ public:
     void fetchReview(const QString &pkgbase, const QString &baseline);
 
     static QVector<Package> parseRpc(const QByteArray &json, bool detailed, QString *error);
+    // The AUR's metadata dump (packages-meta-v1.json.gz): every package, so
+    // the AUR can be browsed, not just searched. Same fields as a search.
+    static QVector<Package> parseMetadata(const QByteArray &json, QString *error);
+    static Package packageFromJson(const QJsonObject &object, bool detailed);
+    static QByteArray gunzipFile(const QString &path, QString *error);
     static QString parseAtomHead(const QByteArray &xml);
     static QStringList parseTreeFiles(const QByteArray &html);
 

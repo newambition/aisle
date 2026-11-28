@@ -6,7 +6,10 @@
 #include <QIcon>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkAccessManager>
+#include <QNetworkDiskCache>
 #include <QQmlApplicationEngine>
+#include <QQmlNetworkAccessManagerFactory>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -29,6 +32,20 @@
 namespace {
 
 constexpr const char *Version = "0.1.0";
+
+// Icons and screenshots go through an HTTP cache in ~/.cache/aisle/http, so
+// each Flathub icon is fetched once and then shown offline.
+class CachingNetworkFactory : public QQmlNetworkAccessManagerFactory {
+public:
+    QNetworkAccessManager *create(QObject *parent) override {
+        auto *manager = new QNetworkAccessManager(parent);
+        auto *cache = new QNetworkDiskCache(manager);
+        cache->setCacheDirectory(CachedFile::cacheDirectory() + "/http");
+        cache->setMaximumCacheSize(300LL * 1024 * 1024);
+        manager->setCache(cache);
+        return manager;
+    }
+};
 
 void usage() {
     std::printf("Aisle %s, an app store for Omarchy\n\n"
@@ -140,6 +157,8 @@ int main(int argc, char *argv[]) {
     QObject::connect(&translator, &Translator::changed, &backend, [&] { backend.setLanguage(translator.language()); });
 
     QQmlApplicationEngine engine;
+    CachingNetworkFactory networkFactory;
+    engine.setNetworkAccessManagerFactory(&networkFactory);
     engine.addImageProvider("icon", new IconProvider);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);

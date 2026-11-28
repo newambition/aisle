@@ -42,5 +42,9 @@
   "%Ln packages": {
     "one": "%Ln package",
     "other": "%Ln packages"
+  },
+  "AUR list: %Ln packages": {
+    "one": "AUR list: %Ln package",
+    "other": "AUR list: %Ln packages"
   }
 }
