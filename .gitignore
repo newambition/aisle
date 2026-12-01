@@ -1,0 +1,6 @@
+/build/
+/tests/aisle_tests
+/.qmake.stash
+/Makefile
+__pycache__/
+*.py[cod]
