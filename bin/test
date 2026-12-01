@@ -7,5 +7,5 @@ cd build/tests
 qmake6 "$root/tests/aisle_tests.pro"
 make -s
 cd "$root"
-"$root/tests/aisle_tests" "$@"
-exit 1
+export QT_QPA_PLATFORM=offscreen
+exec "$root/tests/aisle_tests" "$@"
