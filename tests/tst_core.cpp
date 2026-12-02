@@ -7,7 +7,22 @@ class CoreTests : public QObject
 {
     Q_OBJECT
 
+    quint32 propertySeed = defaultPropertySeed;
+
 private slots:
+    void initTestCase()
+    {
+        if (qEnvironmentVariableIsSet("AISLE_PROPERTY_SEED")) {
+            const QByteArray value = qgetenv("AISLE_PROPERTY_SEED");
+            const QRegularExpression decimal(R"(\A[0-9]+\z)");
+            bool ok = false;
+            propertySeed = value.toUInt(&ok, 10);
+            QVERIFY2(ok && decimal.match(QString::fromLatin1(value)).hasMatch(),
+                     "AISLE_PROPERTY_SEED must be a decimal unsigned 32-bit integer");
+        }
+        qInfo("AISLE_PROPERTY_SEED=%u", propertySeed);
+    }
+
     void tst_TST_03_1_acceptsGeneratedPackageNames()
     {
         QRandomGenerator random(propertySeed);
@@ -17,7 +32,7 @@ private slots:
             if (!ResourceIds::isValidPackageName(name))
                 shortenFailure(shortest, name);
         }
-        QVERIFY2(shortest.isNull(), qPrintable(failureDetail(shortest)));
+        QVERIFY2(shortest.isNull(), qPrintable(failureDetail(propertySeed, shortest)));
     }
 
     void tst_TST_03_2_rejectsGeneratedNameMutations()
@@ -33,8 +48,8 @@ private slots:
             if (ResourceIds::isValidPackageName(name))
                 shortenFailure(shortest, name);
         }
-        QVERIFY2(invalidBaseline.isNull(), qPrintable(failureDetail(invalidBaseline)));
-        QVERIFY2(shortest.isNull(), qPrintable(failureDetail(shortest)));
+        QVERIFY2(invalidBaseline.isNull(), qPrintable(failureDetail(propertySeed, invalidBaseline)));
+        QVERIFY2(shortest.isNull(), qPrintable(failureDetail(propertySeed, shortest)));
     }
 
     void tst_TST_03_3_roundTripsGeneratedResourceIds()
@@ -64,7 +79,7 @@ private slots:
             if (formatStep(transaction, index) != step || parseStep(step) != QStringList{transaction, index})
                 shortenFailure(shortest, step);
         }
-        QVERIFY2(shortest.isNull(), qPrintable(failureDetail(shortest)));
+        QVERIFY2(shortest.isNull(), qPrintable(failureDetail(propertySeed, shortest)));
     }
 
     void tst_TST_03_4_generatesTransactionIdFromUtcClock()

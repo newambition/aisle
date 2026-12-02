@@ -2,6 +2,11 @@ name: Task tests
 
 on:
   pull_request:
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: ${{ fromJSON(startsWith(github.head_ref, 'infra/') && '["green"]' || '["red","green"]') }}
+        phase: ${{ fromJSON((inputs.nightly || startsWith(github.head_ref, 'infra/')) && '["green"]' || '["red","green"]') }}
     env:
       BASE: ${{ github.event.pull_request.base.sha }}
       HEAD: ${{ github.event.pull_request.head.sha }}
@@ -22,11 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ inputs.nightly && 'master' || github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Read expected tests and select the task commit
+        if: ${{ ! inputs.nightly }}
         shell: bash
         env:
           PHASE: ${{ matrix.phase }}
@@ -49,6 +55,14 @@ jobs:
             git switch --detach "$red_commit"
           fi
 
+      - name: Choose a nightly property seed
+        if: inputs.nightly
+        shell: bash
+        run: |
+          seed=$(od -An -N4 -tu4 /dev/urandom | tr -d '[:space:]')
+          echo "AISLE_PROPERTY_SEED=$seed"
+          echo "AISLE_PROPERTY_SEED=$seed" >> "$GITHUB_ENV"
+
       - name: Install Arch test dependencies
         run: |
           docker build --tag aisle-test:arch - <<EOF
@@ -64,7 +78,7 @@ jobs:
           mkdir -p build/ci-home
           result=0
           docker run --rm --network none --user "$(id -u):$(id -g)" \
-            -e QT_FORCE_STDERR_LOGGING=1 -e HOME=/work/build/ci-home \
+            -e AISLE_PROPERTY_SEED -e QT_FORCE_STDERR_LOGGING=1 -e HOME=/work/build/ci-home \
             --volume "$PWD:/work" --workdir /work aisle-test:arch \
             env -u QT_QPA_PLATFORM bin/test > build/qt-test.log 2>&1 || result=$?
           cat build/qt-test.log
@@ -96,3 +110,7 @@ jobs:
             python3 -I scripts/build_tasks.py scripts docs/spec.md docs/contracts.md docs/tasks.md
             git diff --exit-code -- docs/tasks.md
           fi
+
+      - name: Report the seed on failure
+        if: failure() && inputs.nightly && env.AISLE_PROPERTY_SEED != ''
+        run: echo "::error::Nightly run failed with AISLE_PROPERTY_SEED=$AISLE_PROPERTY_SEED. Reproduce with AISLE_PROPERTY_SEED=$AISLE_PROPERTY_SEED bin/test."

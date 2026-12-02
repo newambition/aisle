@@ -1,0 +1,14 @@
+name: Nightly property tests
+
+on:
+  schedule:
+    - cron: '23 3 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/task-tests.yml
+    with:
+      nightly: true
