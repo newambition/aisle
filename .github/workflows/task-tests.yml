@@ -1,0 +1,82 @@
+name: Task tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.phase }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: [red, green]
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      HEAD: ${{ github.event.pull_request.head.sha }}
+      BRANCH: ${{ github.head_ref }}
+      TOOLCHAIN: carlonluca/qt-dev@sha256:5fe13765ad6ad8ece6419341e810ae455d3382dcf4d15336ec336d53c2bd1fcd
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the task commit
+        shell: bash
+        env:
+          PHASE: ${{ matrix.phase }}
+        run: |
+          if [[ "$PHASE" == red ]]; then
+            [[ "$BRANCH" =~ ^T([0-9]{2})- ]]
+            task="${BASH_REMATCH[1]}"
+            mkdir -p build
+            git show "$HEAD:docs/tasks.md" |
+              sed -nE "s/^\\| TST-$task\\.([0-9]+) \\|.*/${task}_\\1/p" |
+              sort -u > build/expected-tests
+            test -s build/expected-tests
+
+            commits=$(git rev-list --reverse --first-parent "$BASE..$HEAD")
+            red_commit=${commits%%$'\n'*}
+            [[ -n "$red_commit" && "$red_commit" != "$HEAD" ]]
+            git switch --detach "$red_commit"
+          fi
+
+      - name: Run Qt Test with loopback only
+        shell: bash
+        env:
+          PHASE: ${{ matrix.phase }}
+        run: |
+          docker pull "$TOOLCHAIN"
+          mkdir -p build/ci-home
+          result=0
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            -e QT_FORCE_STDERR_LOGGING=1 -e HOME=/work/build/ci-home \
+            --volume "$PWD:/work" --workdir /work --entrypoint /bin/bash "$TOOLCHAIN" -ec '
+              if ! command -v qmake6 >/dev/null; then
+                qmake=$(find /opt -path "*/bin/qmake" ! -ipath "*android*" -print -quit)
+                test -x "$qmake"
+                ln -s "$qmake" build/qmake6
+                export PATH="/work/build:$PATH"
+              fi
+              exec env -u QT_QPA_PLATFORM bin/test
+            ' > build/qt-test.log 2>&1 || result=$?
+          cat build/qt-test.log
+
+          if [[ "$PHASE" == red ]]; then
+            (( result != 0 ))
+            sed -nE 's/^FAIL! +: .*::tst_TST_([0-9]{2}_[0-9]+)_.*/\1/p' build/qt-test.log |
+              sort -u > build/failed-tests
+            diff -u build/expected-tests build/failed-tests
+          else
+            (( result == 0 ))
+            if grep -Ei 'QWARN|warning:|[1-9][0-9]* skipped' build/qt-test.log; then
+              exit 1
+            fi
+            python3 -I scripts/build_tasks.py scripts docs/spec.md docs/contracts.md docs/tasks.md
+            git diff --exit-code -- docs/tasks.md
+          fi

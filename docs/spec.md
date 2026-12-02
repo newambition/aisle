@@ -494,9 +494,9 @@
 |----|------------|--------|
 | NFR-024 | The system shall run on Omarchy 4.x on the stable, RC, edge and dev channels. | PLAN |
 | NFR-025 | The system shall build and run on x86_64 and aarch64. | PLAN |
-| NFR-026 | The system shall build with `qmake6` and `make` against the Qt 6 packages in the user's synced repositories. | PLAN |
-| NFR-027 | The system shall use `QGuiApplication` and the Material style with `Material.Dark`. | PLAN |
-| NFR-028 | The system's `bin/test` shall run the Qt Test suite with `QT_QPA_PLATFORM=offscreen`. | PLAN |
+| NFR-026 | The system shall build with `qmake6` and `make` against the Qt 6 packages in the user's synced repositories. | IMPL |
+| NFR-027 | The system shall use `QGuiApplication` and the Material style with `Material.Dark`. | IMPL |
+| NFR-028 | The system's `bin/test` shall run the Qt Test suite with `QT_QPA_PLATFORM=offscreen`. | IMPL |
 
 ### 7.6 Cost
 

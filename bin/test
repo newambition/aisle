@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -eu
+cd -- "${BASH_SOURCE[0]%/*}/.."
+root=$PWD
+mkdir -p build/tests
+cd build/tests
+qmake6 "$root/tests/aisle_tests.pro"
+make -s
+cd "$root"
+export QT_QPA_PLATFORM=offscreen
+exec "$root/tests/aisle_tests" "$@"

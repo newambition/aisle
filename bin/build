@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -eu
+cd -- "${BASH_SOURCE[0]%/*}/.."
+root=$PWD
+mkdir -p build
+cd build
+qmake6 "$root/aisle.pro"
+make -s
