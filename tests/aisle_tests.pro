@@ -3,4 +3,4 @@ CONFIG += testcase
 TARGET = aisle_tests
 DESTDIR = $$PWD
 SOURCES = aisle_tests.cpp fakes.cpp
-HEADERS = fakes.h ../src/seams.h
+HEADERS = fakes.h ../src/seams.h resourceids_cases.h ../src/resourceids.h
