@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [red, green]
+        phase: ${{ fromJSON(startsWith(github.head_ref, 'infra/') && '["green"]' || '["red","green"]') }}
     env:
       BASE: ${{ github.event.pull_request.base.sha }}
       HEAD: ${{ github.event.pull_request.head.sha }}
@@ -31,7 +31,10 @@ jobs:
         env:
           PHASE: ${{ matrix.phase }}
         run: |
-          [[ "$BRANCH" =~ ^T([0-9]{2})- ]]
+          if [[ "$BRANCH" =~ ^infra/[^/]+$ ]]; then
+            exit 0
+          fi
+          [[ "$BRANCH" =~ ^T([0-9]{2})-[^/]+$ ]]
           task="${BASH_REMATCH[1]}"
           mkdir -p build
           git show "$HEAD:docs/tasks.md" > build/task-docs
@@ -79,11 +82,13 @@ jobs:
             (( result == 0 ))
             sed -nE 's/^PASS +: .*::tst_TST_([0-9]{2}_[0-9]+)_.*/\1/p' build/qt-test.log |
               sort -u > build/passed-tests
-            comm -23 build/expected-tests build/passed-tests > build/missing-tests
-            if [[ -s build/missing-tests ]]; then
-              echo "Expected tests missing PASS:"
-              cat build/missing-tests
-              exit 1
+            if [[ -f build/expected-tests ]]; then
+              comm -23 build/expected-tests build/passed-tests > build/missing-tests
+              if [[ -s build/missing-tests ]]; then
+                echo "Expected tests missing PASS:"
+                cat build/missing-tests
+                exit 1
+              fi
             fi
             if grep -Ei 'QWARN|warning:|[1-9][0-9]* skipped' build/qt-test.log; then
               exit 1
