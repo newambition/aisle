@@ -1,3 +1,6 @@
+#include "fakes.h"
+#include <QTcpSocket>
+#include <QNetworkProxy>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -131,6 +134,124 @@ QTEST_GUILESS_MAIN(Sentinel)
         QVERIFY(main.contains("app.setDesktopFileName(\"aisle\")"));
         QVERIFY(main.contains("QQuickStyle::setStyle(\"Material\")"));
         QVERIFY(readFile("src/Main.qml").contains("Material.theme: Material.Dark"));
+    }
+
+    void tst_TST_02_1_scriptsProcessesAndRecordsArgv()
+    {
+        FakeProcessRunner runner;
+        runner.enqueue({"first\n", "diagnostic\n", 2});
+        runner.enqueue({QByteArray("bytes\0here", 10), {}, 0});
+        const QStringList first{"expac", "-S", "-l", QString(QChar(0x1e)),
+                                QStringLiteral("%n\x1f%v")};
+        const QStringList second{"program", "with spaces", "", "$literal;arg"};
+
+        const ProcessResult one = runner.run(first, 1000);
+        const ProcessResult two = runner.run(second, 2000);
+        QCOMPARE(one.stdoutBytes, QByteArray("first\n"));
+        QCOMPARE(one.stderrBytes, QByteArray("diagnostic\n"));
+        QCOMPARE(one.exitCode, 2);
+        QCOMPARE(two.stdoutBytes, QByteArray("bytes\0here", 10));
+        QCOMPARE(two.stderrBytes, QByteArray());
+        QCOMPARE(two.exitCode, 0);
+        QCOMPARE(runner.calls, (QList<QStringList>{first, second}));
+    }
+
+    void tst_TST_02_2_servesScriptedHttpResponses()
+    {
+        FakeHttpServer server;
+        server.enqueue({200, {{"ETag", "\"a\""}}, "catalogue"});
+        server.enqueue({429, {{"Retry-After", "3600"}}, "wait", 40});
+        server.enqueue({200, {}, "incomplete", 0, 3});
+        QVERIFY(server.listen());
+
+        const auto request = [&server](QTcpSocket &socket) {
+            socket.setProxy(QNetworkProxy::NoProxy);
+            socket.connectToHost(QHostAddress::LocalHost, server.port());
+            QTRY_COMPARE(socket.state(), QAbstractSocket::ConnectedState);
+            const QByteArray get = "GET /catalogue HTTP/1.1\r\nHost: localhost\r\n\r\n";
+            QCOMPARE(socket.write(get), get.size());
+        };
+
+        QTcpSocket first;
+        request(first);
+        QTRY_COMPARE(server.requestCount(), 1);
+        QTRY_COMPARE(first.state(), QAbstractSocket::UnconnectedState);
+        const QByteArray good = first.readAll();
+        QVERIFY(good.startsWith("HTTP/1.1 200 "));
+        QVERIFY(good.contains("\r\nETag: \"a\"\r\n"));
+        QCOMPARE(good.mid(good.indexOf("\r\n\r\n") + 4), QByteArray("catalogue"));
+
+        QTcpSocket second;
+        request(second);
+        QTRY_COMPARE(server.requestCount(), 2);
+        QCOMPARE(second.bytesAvailable(), 0);
+        QCOMPARE(server.pendingResponseCount(), 1);
+        server.advance(39);
+        QCOMPARE(server.pendingResponseCount(), 1);
+        QCOMPARE(second.bytesAvailable(), 0);
+        server.advance(1);
+        QCOMPARE(server.pendingResponseCount(), 0);
+        QTRY_COMPARE(second.state(), QAbstractSocket::UnconnectedState);
+        const QByteArray delayed = second.readAll();
+        QVERIFY(delayed.startsWith("HTTP/1.1 429 "));
+        QVERIFY(delayed.contains("\r\nRetry-After: 3600\r\n"));
+        QCOMPARE(delayed.mid(delayed.indexOf("\r\n\r\n") + 4), QByteArray("wait"));
+
+        QTcpSocket third;
+        request(third);
+        QTRY_COMPARE(server.requestCount(), 3);
+        QTRY_COMPARE(third.state(), QAbstractSocket::UnconnectedState);
+        const QByteArray truncated = third.readAll();
+        QVERIFY(truncated.startsWith("HTTP/1.1 200 "));
+        QVERIFY(truncated.contains("\r\nContent-Length: 10\r\n"));
+        QCOMPARE(truncated.mid(truncated.indexOf("\r\n\r\n") + 4), QByteArray("inc"));
+    }
+
+    void tst_TST_02_3_controlsTimeAndIsolatesPaths()
+    {
+        const auto start = QDateTime::fromString("2026-11-28T09:14:03Z", Qt::ISODate);
+        ManualClock clock(start);
+        QCOMPARE(clock.nowUtc(), start);
+        QCOMPARE(clock.nowUtc(), start);
+        clock.advance(250);
+        QCOMPARE(clock.nowUtc(), start.addMSecs(250));
+        QCOMPARE(clock.nowUtc(), start.addMSecs(250));
+
+        QStringList roots;
+        const TempHome other;
+        QVERIFY(other.isValid());
+        {
+            const TempHome fake;
+            QVERIFY(fake.isValid());
+            const Paths &paths = fake.paths;
+            roots = {paths.home, paths.runtime, paths.cache, paths.state, paths.config};
+            const Paths &different = other.paths;
+            const QStringList otherRoots{different.home, different.runtime, different.cache,
+                                         different.state, different.config};
+            const Paths real = Paths::fromEnvironment();
+            const QStringList liveRoots{real.home, real.runtime, real.cache, real.state, real.config};
+            QCOMPARE(QSet<QString>(roots.begin(), roots.end()).size(), roots.size());
+            for (const QString &root : roots) {
+                QVERIFY(QFileInfo(root).isDir());
+                QVERIFY(!otherRoots.contains(root));
+                QVERIFY(!liveRoots.contains(root));
+            }
+            QVERIFY(writeFile(paths.home + "/marker", "owned by the test"));
+        }
+        for (const QString &root : roots)
+            QVERIFY(!QFileInfo::exists(root));
+        QVERIFY(QFileInfo(other.paths.home).isDir());
+    }
+
+    void tst_TST_02_4_limitsNetworkManagerToHttpClient()
+    {
+        const QDir source("src");
+        QStringList locations;
+        for (const QString &file : source.entryList({"*.cpp", "*.h", "*.qml"}, QDir::Files)) {
+            if (readFile(source.filePath(file)).contains("QNetworkAccessManager"))
+                locations.append(file);
+        }
+        QCOMPARE(locations, QStringList{"httpclient.cpp"});
     }
 };
 
