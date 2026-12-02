@@ -14,7 +14,7 @@ MODULES = [
     ("M08", "Theme and language", "`theme.{h,cpp}`, `translator.{h,cpp}`"),
     ("M09", "Interface", "`Main.qml` and components, keyboard map, overlay, quit flows, accessibility"),
     ("M10", "Updates", "`updates.{h,cpp}`: UpdateSet, Update all"),
-    ("M11", "Network and downloads", "`httpclient.{h,cpp}` (the only network path), `fetchstate.{h,cpp}` (F2), `downloadgate.{h,cpp}`"),
+    ("M11", "Network and downloads", "`httpclient.{h,cpp}` (the only direct HTTP path), `fetchstate.{h,cpp}` (F2), `downloadgate.{h,cpp}`"),
     ("M12", "AUR catalogue", "`settings.{h,cpp}` (F9), `aurdump.{h,cpp}` (F6), `trust.{h,cpp}`"),
     ("M13", "AUR review", "`aurgit.{h,cpp}`, `reviewstore.{h,cpp}` (F1), `review.{h,cpp}`"),
     ("M14", "Flathub enrichment", "`normalise.{h,cpp}`, `flathub.{h,cpp}` (F7), `matcher.{h,cpp}` (F8)"),
@@ -588,7 +588,7 @@ TASKS = [
          contracts=["§8.1", "§8.2", "§8.11"],
          done="Release suite with `HttpClient` logging plus a firewall egress log.",
          tests=[
-             (1, "S", "Only `aur.archlinux.org`, `dl.flathub.org` and AppStream screenshot hosts are contacted", ["NFR-017"]),
+             (1, "S", "Direct HTTP reaches only `aur.archlinux.org`, `dl.flathub.org` and Arch AppStream screenshot URLs; audit documented Git and repository-mirror traffic separately", ["NFR-017"]),
              (2, "S", "Zero requests to `aur.archlinux.org/rpc`", ["NFR-034", "UBI-030"]),
              (3, "S", "No usage data is sent", ["NFR-019"]),
              (4, "S", "≤ 12 full AUR dump downloads and ≤ 1 full Flathub download per 24 h of simulated use", ["NFR-030"]),

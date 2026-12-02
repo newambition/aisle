@@ -188,7 +188,7 @@ Never change Omarchy's config.
 - **Unmatched AUR packages:** letter tile. No icons are fetched from AUR homepages, and PKGBUILDs aren't parsed for icons.
 - **After install:** AppStreamQt's `FlagLoadOsMetainfo` and `FlagLoadOsDesktopFiles` load the installed app's own metainfo and desktop file, so the Installed view shows its real icon.
 
-**Network.** Aisle contacts only `aur.archlinux.org` (metadata dump and AUR git), `dl.flathub.org` (Flathub catalogue, icons and screenshots of enriched listings) and the screenshot URLs in Arch's AppStream data.
+**Network.** Aisle sends direct HTTP requests only to `aur.archlinux.org`, `dl.flathub.org` and screenshot URLs in Arch's AppStream data. It omits Flathub screenshots hosted elsewhere. AUR Git commands connect to the documented AUR Git URLs, and `checkupdates` uses the configured repository mirrors.
 
 **Snapshots.** Aisle never creates snapshots. Omarchy keeps 5 numbered snapshots (`NUMBER_LIMIT="5"`, `NUMBER_MIN_AGE="0"`), and `omarchy-snapshot create` runs `snapper cleanup number` straight after creating one, so five Aisle snapshots would delete every pre-update snapshot the user might need to roll back to. Updates already snapshot through `omarchy update`. The update confirmation tells the user Omarchy will take a snapshot first; installs and removals say they aren't snapshotted, and that removing the app undoes an install.
 

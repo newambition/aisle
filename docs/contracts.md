@@ -432,6 +432,8 @@ Review (API-14 response, diff mode):
 
 **Conventions.** `FS` = U+001F and `LS` = U+001E, passed as raw bytes in argv, never through a shell. Normalised URL, normalised name, name-similar, Tier 1/2 match and browse-hidden are as defined in `spec.md`.
 
+**Network seams.** Send Aisle's direct HTTP requests through `HttpClient`. Run the listed `git` and `checkupdates` commands through `ProcessRunner`. Their own egress is limited to the documented AUR Git URLs and the configured repository mirrors, respectively.
+
 **Download gate** (every request for F6 or F7):
 1. `flock(fetch-state.lock, LOCK_EX)`; read F2 (MIG-003 if absent; EDG-035 if invalid).
 2. Re-check the age rule that triggered the request (another process may have just refreshed); if no longer due, unlock and use the cache.
@@ -453,7 +455,7 @@ Review (API-14 response, diff mode):
 | 7 | **AUR (only if AUR data needed and F6 cached):** inflate F6 (zlib, gzip mode), `QJsonDocument::fromJson` → array; per object build Package (`id = pkg:aur/<Name>`, `pkgbase = PackageBase`, `version = Version`, `description`, `url = URL`, `depends = Depends`, `licenses = License`, `optdepends = null`) and AurMeta (`Maintainer`, `NumVotes`, `Popularity`, `OutOfDate`, `FirstSubmitted`, `LastModified`); set `browse_hidden` | AUR Packages; no F6 → STA-016 |
 | 8 | **Flathub (only if the AUR source is enabled and F7 cached):** `AppStream::Metadata md; md.setFormatStyle(Metadata::FormatStyleCatalog); md.setLocale(<code>); md.parseFile(F7, Metadata::FormatKindXml)`; keep `md.components()` of `Component::KindDesktopApp`; build `homepage_map: normalised URL → {id}` and `last_map: lower(last ID segment) → {id}` | Flathub index; no F7 → STA-017 |
 | 9 | **Match:** F8 reusable (MIG-005) → load it; else, for each AUR package: `ids = homepage_map[normalised URL]`, `\|ids\| = 1` and name-similar → tier 1; else `ids = last_map[normalised name]`, `\|ids\| = 1` → tier 2; else none (UNW-038, EDG-045); write F8 | Enrichment per AUR package |
-| 10 | AUR Packages with Enrichment → enriched Listing: icon = first `Icon::kind() == Remote` URL (else null), screenshots, categories, summary, `screenshot_attribution = "Screenshots from Flathub"`; other AUR Packages → basic Listing with a letter tile (EDG-054) | |
+| 10 | AUR Packages with Enrichment → enriched Listing: icon = first `Icon::kind() == Remote` URL (else null), screenshots hosted on `dl.flathub.org`, categories, summary, `screenshot_attribution = "Screenshots from Flathub"`; other AUR Packages → basic Listing with a letter tile (EDG-054) | |
 | 11 | Same name in several sources | Options ordered `omarchy`, `core`, `extra`, `multilib`, `aur` (UBI-029) |
 
 Steps 7–10 run on a background thread; the previous index stays in service until they finish (EVT-048, NFR-032).
@@ -733,7 +735,7 @@ D-Bus session bus, service `org.freedesktop.Notifications`, path `/org/freedeskt
 | Headers | `etag`, `last-modified`, `cache-control: max-age=604800, public` (7 days) |
 | Content | AppStream catalogue XML; x86_64 holds 3,389 desktop components, all with screenshots |
 | Fields used | `<id>`, `<name>`, `<summary>`, `<url type="homepage">`, `<icon type="remote">` URL, `<screenshots>` → `<image>` URLs, `<categories>` |
-| Asset host | Screenshots on `dl.flathub.org` (3,372 of 3,389 apps); the remainder on upstream hosts and fetched only when the detail view is open |
+| Asset host | Keep screenshots hosted on `dl.flathub.org` and fetch them only when the detail view opens. Omit upstream-hosted Flathub screenshots. |
 | Icons | `remote` icons are fetched by URL; `cached` and `stock` icons are not used (no icon tarball), leaving a letter tile |
 
 ---
@@ -775,7 +777,7 @@ D-Bus session bus, service `org.freedesktop.Notifications`, path `/org/freedeskt
 
 ## Amendment log
 
-Findings from verifying these contracts against Omarchy's source, applied to `spec.md` and `project.md` on 28 Nov 2026:
+Findings and changes to these contracts and their corresponding requirements.
 
 | Spec ID | Finding | Change applied |
 |---|---|---|
@@ -786,3 +788,4 @@ Findings from verifying these contracts against Omarchy's source, applied to `sp
 | UBI-023 | The AUR toggle couldn't persist between launches | Decided: persist it in F9 (UBI-038, EVT-050, EDG-055; UNW-029 extended) |
 | NFR-009 | `checkupdates` runs `pacman -Sy` against its own temporary database | NFR-009 counts only invocations against the system database |
 | NFR-031 | Update checks make one `git ls-remote` per AUR update candidate | NFR-031 covers reviews (≤ 2) and update checks (≤ 1 per candidate) |
+| NFR-017 | Direct HTTP and delegated network access needed distinct scope. Some Flathub screenshots are hosted upstream. | Limit direct HTTP to the spec allowlist, preserve the documented Git and repository-mirror requests, and omit upstream-hosted Flathub screenshots (§5, §8.11). |

@@ -20,7 +20,7 @@
 | M08 | Theme and language | `theme.{h,cpp}`, `translator.{h,cpp}` | T22, T23, T24 |
 | M09 | Interface | `Main.qml` and components, keyboard map, overlay, quit flows, accessibility | T19, T20, T25, T26 |
 | M10 | Updates | `updates.{h,cpp}`: UpdateSet, Update all | T28, T29, T41, T42 |
-| M11 | Network and downloads | `httpclient.{h,cpp}` (the only network path), `fetchstate.{h,cpp}` (F2), `downloadgate.{h,cpp}` | T30, T31, T32 |
+| M11 | Network and downloads | `httpclient.{h,cpp}` (the only direct HTTP path), `fetchstate.{h,cpp}` (F2), `downloadgate.{h,cpp}` | T30, T31, T32 |
 | M12 | AUR catalogue | `settings.{h,cpp}` (F9), `aurdump.{h,cpp}` (F6), `trust.{h,cpp}` | T33, T34, T35, T36 |
 | M13 | AUR review | `aurgit.{h,cpp}`, `reviewstore.{h,cpp}` (F1), `review.{h,cpp}` | T37, T38, T39, T40 |
 | M14 | Flathub enrichment | `normalise.{h,cpp}`, `flathub.{h,cpp}` (F7), `matcher.{h,cpp}` (F8) | T43, T44, T45, T46 |
@@ -794,7 +794,7 @@ A task is done only when all of these hold:
 
 | Test | Kind | Must assert | Requirements |
 |---|---|---|---|
-| TST-54.1 | S | Only `aur.archlinux.org`, `dl.flathub.org` and AppStream screenshot hosts are contacted | NFR-017 |
+| TST-54.1 | S | Direct HTTP reaches only `aur.archlinux.org`, `dl.flathub.org` and Arch AppStream screenshot URLs; audit documented Git and repository-mirror traffic separately | NFR-017 |
 | TST-54.2 | S | Zero requests to `aur.archlinux.org/rpc` | NFR-034, UBI-030 |
 | TST-54.3 | S | No usage data is sent | NFR-019 |
 | TST-54.4 | S | ≤ 12 full AUR dump downloads and ≤ 1 full Flathub download per 24 h of simulated use | NFR-030 |

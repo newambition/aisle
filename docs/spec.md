@@ -479,7 +479,7 @@
 
 | ID | Requirement | Status |
 |----|------------|--------|
-| NFR-017 | The system shall send network requests only to `aur.archlinux.org`, `dl.flathub.org` and the screenshot URLs in Arch's AppStream data. | PLAN |
+| NFR-017 | The system shall send its direct HTTP requests only to `aur.archlinux.org`, `dl.flathub.org` and the screenshot URLs in Arch's AppStream data. | PLAN |
 | NFR-018 | The system shall request screenshots only for the listing whose detail view is open. | PLAN |
 | NFR-033 | The system shall request enrichment icons only for listings visible on screen. | PLAN |
 | NFR-019 | The system shall send no usage data. | PLAN |

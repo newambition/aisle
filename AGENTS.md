@@ -113,7 +113,7 @@ Set `QT_FORCE_STDERR_LOGGING=1` when running tests, or QML warnings go to the jo
 ### 4.2 Seams and dependencies
 
 - **Everything external goes through an injectable seam:** `Paths` (HOME, XDG dirs), `Clock`, `ProcessRunner`, `HttpClient`. Unit tests use `TempHome`, `ManualClock`, `FakeProcessRunner` and `FakeHttpServer`.
-- **`HttpClient` is the only network path.** `QNetworkAccessManager` appears only in `httpclient.cpp`, which refuses every host except `aur.archlinux.org`, `dl.flathub.org` and AppStream screenshot hosts.
+- **`HttpClient` owns Aisle's direct HTTP requests.** `QNetworkAccessManager` appears only in `httpclient.cpp`. Direct HTTP is limited to `aur.archlinux.org`, `dl.flathub.org` and screenshot URLs in Arch's AppStream data. Run the documented `git` and `checkupdates` commands through `ProcessRunner`; their own network requests follow the contracts.
 - **Processes run with argv vectors only.** Never build a shell command string, never `sh -c`, never `system()`. Separator bytes (U+001F, U+001E) go into argv raw.
 - **Validate before use.** Every package name passes `isValidPackageName` before it reaches any argv or URL.
 

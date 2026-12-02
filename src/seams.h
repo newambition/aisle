@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QDir>
 #include <QStringList>
 
 struct Paths {
@@ -10,7 +11,17 @@ struct Paths {
     QString state;
     QString config;
 
-    static Paths fromEnvironment() { return {}; }
+    static Paths fromEnvironment()
+    {
+        const QString home = QDir::homePath();
+        const auto root = [](const char *variable, const QString &fallback = {}) {
+            const QString value = qEnvironmentVariable(variable);
+            return value.startsWith('/') ? value : fallback;
+        };
+        return {home, root("XDG_RUNTIME_DIR"), root("XDG_CACHE_HOME", home + "/.cache"),
+                root("XDG_STATE_HOME", home + "/.local/state"),
+                root("XDG_CONFIG_HOME", home + "/.config")};
+    }
 };
 
 class Clock
@@ -18,6 +29,12 @@ class Clock
 public:
     virtual ~Clock() = default;
     virtual QDateTime nowUtc() const = 0;
+};
+
+class SystemClock final : public Clock
+{
+public:
+    QDateTime nowUtc() const override { return QDateTime::currentDateTimeUtc(); }
 };
 
 struct ProcessResult {
@@ -31,14 +48,4 @@ class ProcessRunner
 public:
     virtual ~ProcessRunner() = default;
     virtual ProcessResult run(const QStringList &argv, int timeoutMs) = 0;
-};
-
-class QNetworkReply;
-class QNetworkRequest;
-
-class HttpClient
-{
-public:
-    virtual ~HttpClient() = default;
-    virtual QNetworkReply *get(const QNetworkRequest &request) = 0;
 };
