@@ -18,7 +18,7 @@ jobs:
       BASE: ${{ github.event.pull_request.base.sha }}
       HEAD: ${{ github.event.pull_request.head.sha }}
       BRANCH: ${{ github.head_ref }}
-      TOOLCHAIN: carlonluca/qt-dev@sha256:5fe13765ad6ad8ece6419341e810ae455d3382dcf4d15336ec336d53c2bd1fcd
+      TOOLCHAIN: archlinux:base-devel@sha256:25f10772416c8021a1a6bbdc2598c76b71645cc405335b52c02d13bdf37059a3
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -46,25 +46,24 @@ jobs:
             git switch --detach "$red_commit"
           fi
 
+      - name: Install Arch test dependencies
+        run: |
+          docker build --tag aisle-test:arch - <<EOF
+          FROM $TOOLCHAIN
+          RUN pacman -Syu --noconfirm --needed qt6-base qt6-declarative qt6-svg qt6-wayland qmltermwidget appstream-qt archlinux-appstream-data expac pacman-contrib git
+          EOF
+
       - name: Run Qt Test with loopback only
         shell: bash
         env:
           PHASE: ${{ matrix.phase }}
         run: |
-          docker pull "$TOOLCHAIN"
           mkdir -p build/ci-home
           result=0
           docker run --rm --network none --user "$(id -u):$(id -g)" \
             -e QT_FORCE_STDERR_LOGGING=1 -e HOME=/work/build/ci-home \
-            --volume "$PWD:/work" --workdir /work --entrypoint /bin/bash "$TOOLCHAIN" -ec '
-              if ! command -v qmake6 >/dev/null; then
-                qmake=$(find /opt -path "*/bin/qmake" ! -ipath "*android*" -print -quit)
-                test -x "$qmake"
-                ln -s "$qmake" build/qmake6
-                export PATH="/work/build:$PATH"
-              fi
-              exec env -u QT_QPA_PLATFORM bin/test
-            ' > build/qt-test.log 2>&1 || result=$?
+            --volume "$PWD:/work" --workdir /work aisle-test:arch \
+            env -u QT_QPA_PLATFORM bin/test > build/qt-test.log 2>&1 || result=$?
           cat build/qt-test.log
 
           if [[ "$PHASE" == red ]]; then
