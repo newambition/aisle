@@ -406,8 +406,8 @@
 
 | ID | Condition | Expected Behavior | Status |
 |----|-----------|-------------------|--------|
-| EDG-036 | Package name starts with `-` or `.` | The system shall apply UNW-032. | PLAN |
-| EDG-037 | Package name contains a space, `/`, `;` or a non-ASCII character | The system shall apply UNW-032. | PLAN |
+| EDG-036 | Package name starts with `-` or `.` | The system shall apply UNW-032. | IMPL |
+| EDG-037 | Package name contains a space, `/`, `;` or a non-ASCII character | The system shall apply UNW-032. | IMPL |
 | EDG-038 | Same package name in the AUR and a repository | When a name exists in more than one source, the system shall display one listing with each source as a separate option, ordered per UBI-029. | PLAN |
 | EDG-039 | AUR split package (`Name` ≠ `PackageBase`) | When an AUR package's `Name` ≠ `PackageBase`, the system shall review, diff and record by `PackageBase`. | PLAN |
 | EDG-040 | Language code with a region (e.g. `pt-BR`) | When the region-specific translation lacks a string, the system shall fall back to the base language, then English. | PLAN |
