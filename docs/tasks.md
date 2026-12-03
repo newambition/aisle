@@ -11,7 +11,7 @@
 | Module | Name | Files and scope | Tasks |
 |---|---|---|---|
 | M01 | Build and test harness | `aisle.pro`, `bin/build`, `bin/test`, `bin/install`, `tests/`, shared fakes (`FakeProcessRunner`, `FakeHttpServer`, `ManualClock`, `TempHome`) | T01, T02 |
-| M02 | Core | `ids.{h,cpp}` (R1–R11, package names), `errors.{h,cpp}` (§6), `atomicfile.{h,cpp}`, `filelock.{h,cpp}`, `paths.{h,cpp}`, `clock.{h,cpp}` | T03, T04, T05 |
+| M02 | Core | `resourceids.{h,cpp}` (R1–R11, package names), `errors.{h,cpp}` (§6), `atomicfile.{h,cpp}`, `filelock.{h,cpp}`, `seams.h` (Paths, Clock, ProcessRunner) | T03, T04, T05 |
 | M03 | Step runner | `steprunner.{h,cpp}`: `aisle step` (API-05) | T06 |
 | M04 | Shelf | `shelf.{h,cpp}`, `Shelf.qml`: `QMLTermSession` wrapper, status-file watcher | T07, T08, T09 |
 | M05 | Transactions | `queue.{h,cpp}`, `planner.{h,cpp}`, `transaction.{h,cpp}`, `engine.{h,cpp}` | T10, T16, T17, T18 |
@@ -135,7 +135,7 @@ Slices run in this order. Each slice ends in something demonstrable and is merge
 
 A task is done only when all of these hold:
 
-1. **Tests came first.** Every test listed for the task in §4 was committed in a commit that contains no implementation, and CI on that commit shows each of them failing (§4.1).
+1. **Tests came first.** Every U, P, I, Q and L test listed for the task in §4 was committed in a commit that contains no implementation, and CI on that commit shows each of them failing (§4.1).
 2. **Everything is green.** `bin/test` passes offscreen with zero failures and zero skipped tests, and with no new compiler or QML warnings (`QT_FORCE_STDERR_LOGGING=1`).
 3. **The task's specific outcome holds** (the "Done when" column below).
 4. **Contracts match.** Any behaviour that differs from `contracts.md` is fixed in code, or amended in `contracts.md` and `spec.md` in the same pull request.
@@ -213,14 +213,14 @@ A task is done only when all of these hold:
 
 ### 4.1 Rules (every task)
 
-1. **Red before green.** Each pull request has at least two commits. Commit 1 adds the task's tests from §4.3, plus stubs (declarations returning a default or `Q_UNIMPLEMENTED()` failure) so the tests compile. CI's `red` job checks out commit 1 and requires every listed test to **fail**; a listed test that passes against stubs is a defect in the test.
+1. **Red before green.** Each task pull request has at least two commits. Commit 1 adds the task’s U, P, I, Q and L tests from §4.3, plus stubs (declarations returning a default or `Q_UNIMPLEMENTED()` failure) so the tests compile. CI's `red` job checks out commit 1 and requires exactly those tests to **fail**. The green job requires each of them to pass.
 2. **No implementation before its test.** Commit 1 may not contain implementation logic. Later commits may not change a listed test's assertions without a reviewer-approved note explaining why.
 3. **Names carry IDs.** Qt Test functions are named `tst_<test id>_<description>`, e.g. `tst_TST_06_3_missingProgramExits127()`, so CI results map to this file automatically.
 4. **Property tests.** They use a seeded `QRandomGenerator`, run the stated case count (default 10 000), and print the seed and the minimal failing input on failure. CI uses a fixed seed; a nightly job uses a random one and files any failing seed as a regression test.
 5. **No real system in unit tests.** U, P and most I tests use `TempHome`, `ManualClock`, `FakeProcessRunner` and `FakeHttpServer`. Only S tests touch a real Omarchy system, and only in a disposable VM.
 6. **Bugs follow Prove-It.** A bug fix starts with a failing test reproducing it, added to the owning task's list with the next free number.
 7. **Static and manual checks count.** L tests run in `bin/test`. M items are recorded as signed-off checklists in the pull request and block merge like failing tests.
-8. **Reviewer checklist.** Tests were red on commit 1; each test asserts the behaviour its requirement states, including boundaries; no test depends on wall-clock time, network or test order; `bin/test` is green.
+8. **Reviewer checklist.** The automated task tests were red on commit 1; each test asserts the behaviour its requirement states, including boundaries; no test depends on wall-clock time, network or test order; `bin/test` is green.
 
 ### 4.2 Test kinds
 

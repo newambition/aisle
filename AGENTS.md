@@ -60,7 +60,7 @@ When documents seem to disagree: `docs/spec.md` decides behaviour, `docs/contrac
 
 ### 3.1 One task at a time
 
-1. Pick the next task (§2 router). Work on **one task per branch and pull request**, named `T<nn>-<short-slug>`.
+1. Pick the next task (§2 router). Work on **one task per branch and pull request**, named `T<nn>-<short-slug>`. Infrastructure branches use `infra/<slug>` and run green CI only.
 2. Read the task's row in `docs/tasks.md` §3.2, its tests in §4.3, and every requirement and contract it cites.
 3. Follow the test-first protocol (§3.2 below).
 4. Meet the Definition of Done (`docs/tasks.md` §3.1). Then stop and report; don't start the next task unasked.
@@ -68,12 +68,14 @@ When documents seem to disagree: `docs/spec.md` decides behaviour, `docs/contrac
 
 ### 3.2 Test-first protocol (mandatory)
 
-1. **Commit 1: tests only.** Add every test listed for the task, plus stubs (declarations that return a default or fail with `Q_UNIMPLEMENTED()`) so they compile. No implementation logic.
-2. **Prove red.** Run `bin/test` on commit 1. Every listed test must **fail**. A listed test that passes against stubs is a broken test: fix the test, not the stub.
-3. **Commit 2 onwards: implementation** until `bin/test` is fully green, with no skips and no new warnings.
+Red and green cover the U, P, I, Q and L tests. S tests run in the release VM and M items are signed off in the pull request.
+
+1. **Commit 1: tests only.** Add every U, P, I, Q and L test listed for the task, plus stubs (declarations that return a default or fail with `Q_UNIMPLEMENTED()`) so they compile. No implementation logic.
+2. **Prove red.** Run `bin/test` on commit 1. Every listed U, P, I, Q and L test must **fail**. A listed test that passes against stubs is a broken test: fix the test, not the stub.
+3. **Commit 2 onwards: implementation** until `bin/test` is fully green, with no skips and no new warnings. Green CI checks that every expected test for the task appears as PASS.
 4. **Never weaken a listed test to make it pass.** If a test is wrong, explain why in the pull request and get approval before changing its assertions.
 5. **Name tests by ID:** `tst_TST_<task>_<n>_<camelCaseDescription>()`, e.g. `tst_TST_06_3_missingProgramExits127()`.
-6. **Property tests** use a seeded `QRandomGenerator`, the stated case count (default 10 000), and print the seed and minimal failing input on failure.
+6. **Property tests** use a seeded `QRandomGenerator`, the stated case count (default 10 000), and always print the seed used. Set `AISLE_PROPERTY_SEED` to an unsigned 32-bit decimal seed to override the fixed default. Nightly CI chooses a random seed. On failure, property tests also print the minimal failing input.
 7. **Bug fixes** start with a failing regression test added to the owning task's list (next free number in `scripts/tasks_data.py`).
 
 ### 3.3 After a task
@@ -93,6 +95,8 @@ When documents seem to disagree: `docs/spec.md` decides behaviour, `docs/contrac
 | `build/aisle open` | Run the GUI |
 | `build/aisle search <q> --json` | Exercise the CLI |
 | `bin/install` | Build and install the package locally (real system: see §5) |
+
+CI runs `bin/test` in a pinned Arch Linux container with only loopback networking.
 
 Set `QT_FORCE_STDERR_LOGGING=1` when running tests, or QML warnings go to the journal instead of the terminal.
 

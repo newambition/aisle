@@ -2,6 +2,11 @@ name: Task tests
 
 on:
   pull_request:
+  workflow_call:
+    inputs:
+      nightly:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,70 +18,99 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        phase: [red, green]
+        phase: ${{ fromJSON((inputs.nightly || startsWith(github.head_ref, 'infra/')) && '["green"]' || '["red","green"]') }}
     env:
       BASE: ${{ github.event.pull_request.base.sha }}
       HEAD: ${{ github.event.pull_request.head.sha }}
       BRANCH: ${{ github.head_ref }}
-      TOOLCHAIN: carlonluca/qt-dev@sha256:5fe13765ad6ad8ece6419341e810ae455d3382dcf4d15336ec336d53c2bd1fcd
+      TOOLCHAIN: archlinux:base-devel@sha256:25f10772416c8021a1a6bbdc2598c76b71645cc405335b52c02d13bdf37059a3
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ inputs.nightly && 'master' || github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check out the task commit
+      - name: Read expected tests and select the task commit
+        if: ${{ ! inputs.nightly }}
         shell: bash
         env:
           PHASE: ${{ matrix.phase }}
         run: |
-          if [[ "$PHASE" == red ]]; then
-            [[ "$BRANCH" =~ ^T([0-9]{2})- ]]
-            task="${BASH_REMATCH[1]}"
-            mkdir -p build
-            git show "$HEAD:docs/tasks.md" |
-              sed -nE "s/^\\| TST-$task\\.([0-9]+) \\|.*/${task}_\\1/p" |
-              sort -u > build/expected-tests
-            test -s build/expected-tests
+          if [[ "$BRANCH" =~ ^infra/[^/]+$ ]]; then
+            exit 0
+          fi
+          [[ "$BRANCH" =~ ^T([0-9]{2})-[^/]+$ ]]
+          task="${BASH_REMATCH[1]}"
+          mkdir -p build
+          git show "$HEAD:docs/tasks.md" > build/task-docs
+          grep -q "^| T$task |" build/task-docs
+          sed -nE "s/^\\| TST-$task\\.([0-9]+) \\| [UPIQL] \\|.*/${task}_\\1/p" build/task-docs |
+            sort -u > build/expected-tests
 
+          if [[ "$PHASE" == red ]]; then
             commits=$(git rev-list --reverse --first-parent "$BASE..$HEAD")
             red_commit=${commits%%$'\n'*}
             [[ -n "$red_commit" && "$red_commit" != "$HEAD" ]]
             git switch --detach "$red_commit"
           fi
 
+      - name: Choose a nightly property seed
+        if: inputs.nightly
+        shell: bash
+        run: |
+          seed=$(od -An -N4 -tu4 /dev/urandom | tr -d '[:space:]')
+          echo "AISLE_PROPERTY_SEED=$seed"
+          echo "AISLE_PROPERTY_SEED=$seed" >> "$GITHUB_ENV"
+
+      - name: Install Arch test dependencies
+        run: |
+          docker build --tag aisle-test:arch - <<EOF
+          FROM $TOOLCHAIN
+          RUN pacman -Syu --noconfirm --needed qt6-base qt6-declarative qt6-svg qt6-wayland qmltermwidget appstream-qt archlinux-appstream-data expac pacman-contrib git
+          EOF
+
       - name: Run Qt Test with loopback only
         shell: bash
         env:
           PHASE: ${{ matrix.phase }}
         run: |
-          docker pull "$TOOLCHAIN"
           mkdir -p build/ci-home
           result=0
           docker run --rm --network none --user "$(id -u):$(id -g)" \
-            -e QT_FORCE_STDERR_LOGGING=1 -e HOME=/work/build/ci-home \
-            --volume "$PWD:/work" --workdir /work --entrypoint /bin/bash "$TOOLCHAIN" -ec '
-              if ! command -v qmake6 >/dev/null; then
-                qmake=$(find /opt -path "*/bin/qmake" ! -ipath "*android*" -print -quit)
-                test -x "$qmake"
-                ln -s "$qmake" build/qmake6
-                export PATH="/work/build:$PATH"
-              fi
-              exec env -u QT_QPA_PLATFORM bin/test
-            ' > build/qt-test.log 2>&1 || result=$?
+            -e AISLE_PROPERTY_SEED -e QT_FORCE_STDERR_LOGGING=1 -e HOME=/work/build/ci-home \
+            --volume "$PWD:/work" --workdir /work aisle-test:arch \
+            env -u QT_QPA_PLATFORM bin/test > build/qt-test.log 2>&1 || result=$?
           cat build/qt-test.log
 
           if [[ "$PHASE" == red ]]; then
-            (( result != 0 ))
+            if [[ -s build/expected-tests ]]; then
+              (( result != 0 ))
+            else
+              (( result == 0 ))
+            fi
             sed -nE 's/^FAIL! +: .*::tst_TST_([0-9]{2}_[0-9]+)_.*/\1/p' build/qt-test.log |
               sort -u > build/failed-tests
             diff -u build/expected-tests build/failed-tests
           else
             (( result == 0 ))
+            sed -nE 's/^PASS +: .*::tst_TST_([0-9]{2}_[0-9]+)_.*/\1/p' build/qt-test.log |
+              sort -u > build/passed-tests
+            if [[ -f build/expected-tests ]]; then
+              comm -23 build/expected-tests build/passed-tests > build/missing-tests
+              if [[ -s build/missing-tests ]]; then
+                echo "Expected tests missing PASS:"
+                cat build/missing-tests
+                exit 1
+              fi
+            fi
             if grep -Ei 'QWARN|warning:|[1-9][0-9]* skipped' build/qt-test.log; then
               exit 1
             fi
             python3 -I scripts/build_tasks.py scripts docs/spec.md docs/contracts.md docs/tasks.md
             git diff --exit-code -- docs/tasks.md
           fi
+
+      - name: Report the seed on failure
+        if: failure() && inputs.nightly && env.AISLE_PROPERTY_SEED != ''
+        run: echo "::error::Nightly run failed with AISLE_PROPERTY_SEED=$AISLE_PROPERTY_SEED. Reproduce with AISLE_PROPERTY_SEED=$AISLE_PROPERTY_SEED bin/test."
