@@ -1,7 +1,102 @@
 #include "fakes.h"
 #include "resourceids_cases.h"
+#include "../src/atomicfile.h"
+#include "../src/filelock.h"
+#include <QDeadlineTimer>
+#include <QProcess>
 #include <QRegularExpression>
+#include <QScopeGuard>
 #include <QtTest>
+#include <cstdio>
+#include <cstring>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+constexpr int lockIterations = 1000;
+constexpr int childTimeoutMs = 5000;
+const QByteArray partialWrite = "first chunk of replacement data";
+
+void reportToParent(const char *message)
+{
+    std::puts(message);
+    std::fflush(stdout);
+}
+
+class PausedSource final : public QIODevice
+{
+public:
+    PausedSource() { open(ReadOnly | Unbuffered); }
+    bool isSequential() const override { return true; }
+
+protected:
+    qint64 readData(char *data, qint64 maxSize) override
+    {
+        if (offset < partialWrite.size()) {
+            const qint64 count = qMin(maxSize, partialWrite.size() - offset);
+            std::memcpy(data, partialWrite.constData() + offset, count);
+            offset += count;
+            return count;
+        }
+
+        // The first chunk has been returned. Keep the write in flight until SIGKILL.
+        reportToParent("partial");
+        std::getchar();
+        return -1;
+    }
+
+    qint64 writeData(const char *, qint64) override { return -1; }
+
+private:
+    qint64 offset = 0;
+};
+
+QByteArray readChildLine(QProcess &child)
+{
+    const QDeadlineTimer deadline(childTimeoutMs);
+    while (!child.canReadLine() && !deadline.hasExpired())
+        if (!child.waitForReadyRead(deadline.remainingTime()))
+            break;
+    return child.readLine().trimmed();
+}
+
+bool sendChildByte(QProcess &child)
+{
+    return child.write("x", 1) == 1 && child.waitForBytesWritten(childTimeoutMs);
+}
+}
+
+int runCoreChild(const QStringList &arguments)
+{
+    if (arguments.size() != 3)
+        return 2;
+
+    const QString path = arguments.at(2);
+    if (arguments.at(1) == "--child-write") {
+        PausedSource source;
+        return AtomicFile::write(path, source) ? 0 : 1;
+    }
+
+    for (int iteration = 0; iteration < lockIterations; ++iteration) {
+        if (std::getchar() != 'x'
+            || FileLock(path, FileLock::Mode::Try).status() != FileLock::Status::Busy)
+            return 1;
+        reportToParent("busy");
+
+        if (std::getchar() != 'x')
+            return 1;
+        {
+            FileLock lock(path);
+            if (lock.status() != FileLock::Status::Locked)
+                return 1;
+            reportToParent("locked");
+            if (std::getchar() != 'x')
+                return 1;
+        }
+        reportToParent("released");
+    }
+    return 0;
+}
 
 class CoreTests : public QObject
 {
@@ -97,6 +192,122 @@ private slots:
         QCOMPARE(ResourceIds::formatPlugin("aisle"), QString("aisle"));
         QVERIFY(ResourceIds::parsePlugin("omarchy.aisle").isEmpty());
         QVERIFY(ResourceIds::formatPlugin("omarchy.aisle").isEmpty());
+    }
+
+    void tst_TST_04_1_writesCompletePrivateFileWithoutTemporaryFile()
+    {
+        TempHome home;
+        QVERIFY(home.isValid());
+        const QString path = home.paths.state + "/settings.json";
+        const QByteArray data = QByteArray("prefix\0", 7) + QByteArray(256 * 1024, 'a') + "suffix";
+        QVERIFY(AtomicFile::write(path, data));
+
+        struct stat info{};
+        QCOMPARE(::lstat(QFile::encodeName(path).constData(), &info), 0);
+        QVERIFY(S_ISREG(info.st_mode));
+        QCOMPARE(info.st_mode & 07777, 0600);
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), data);
+        QCOMPARE(QDir(home.paths.state).entryList(QDir::Files | QDir::Hidden),
+                 QStringList{"settings.json"});
+    }
+
+    void tst_TST_04_2_sigkillPreservesPreviousTarget()
+    {
+        TempHome home;
+        QVERIFY(home.isValid());
+        const QString path = home.paths.state + "/settings.json";
+        const QByteArray previous = "previous contents";
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(previous), previous.size());
+        file.close();
+
+        QProcess child;
+        const auto cleanup = qScopeGuard([&child] {
+            if (child.state() != QProcess::NotRunning) {
+                child.kill();
+                child.waitForFinished(childTimeoutMs);
+            }
+        });
+        child.start(QCoreApplication::applicationFilePath(), {"--child-write", path});
+        QVERIFY(child.waitForStarted(childTimeoutMs));
+        QCOMPARE(readChildLine(child), QByteArray("partial"));
+
+        QFile sibling(path + ".tmp");
+        QVERIFY(sibling.open(QIODevice::ReadOnly));
+        QCOMPARE(sibling.readAll(), partialWrite);
+        QVERIFY(child.state() == QProcess::Running);
+        child.kill();
+        QVERIFY(child.waitForFinished(childTimeoutMs));
+        QCOMPARE(child.exitStatus(), QProcess::CrashExit);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), previous);
+    }
+
+    void tst_TST_04_3_excludesTwoProcessesOverThousandIterations()
+    {
+        TempHome home;
+        QVERIFY(home.isValid());
+        const QString path = home.paths.cache + "/fetch-state.lock";
+        QProcess child;
+        const auto cleanup = qScopeGuard([&child] {
+            if (child.state() != QProcess::NotRunning) {
+                child.kill();
+                child.waitForFinished(childTimeoutMs);
+            }
+        });
+        child.start(QCoreApplication::applicationFilePath(), {"--child-lock", path});
+        QVERIFY(child.waitForStarted(childTimeoutMs));
+
+        for (int iteration = 0; iteration < lockIterations; ++iteration) {
+            {
+                FileLock lock(path);
+                QCOMPARE(lock.status(), FileLock::Status::Locked);
+                QVERIFY(sendChildByte(child));
+                QCOMPARE(readChildLine(child), QByteArray("busy"));
+            }
+            QVERIFY(sendChildByte(child));
+            QCOMPARE(readChildLine(child), QByteArray("locked"));
+            QCOMPARE(FileLock(path, FileLock::Mode::Try).status(), FileLock::Status::Busy);
+            QVERIFY(sendChildByte(child));
+            QCOMPARE(readChildLine(child), QByteArray("released"));
+        }
+        QVERIFY(child.state() == QProcess::NotRunning || child.waitForFinished(childTimeoutMs));
+        QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(child.exitCode(), 0);
+    }
+
+    void tst_TST_04_4_createsAndValidatesPrivateDirectories()
+    {
+        TempHome home;
+        QVERIFY(home.isValid());
+        const QString runtime = home.paths.runtime + "/aisle";
+        QVERIFY(ensurePrivateDirectory(runtime));
+        QVERIFY(ensurePrivateDirectory(runtime));
+
+        const QString parent = home.paths.state + "/nested";
+        const QString state = parent + "/aisle";
+        QVERIFY(ensurePrivateDirectory(state, true));
+        struct stat info{};
+        for (const QString &path : {runtime, parent, state}) {
+            QCOMPARE(::lstat(QFile::encodeName(path).constData(), &info), 0);
+            QVERIFY(S_ISDIR(info.st_mode));
+            QCOMPARE(info.st_mode & 07777, 0700);
+            QCOMPARE(info.st_uid, ::getuid());
+        }
+
+        const QByteArray runtimePath = QFile::encodeName(runtime);
+        QCOMPARE(::chmod(runtimePath.constData(), 0755), 0);
+        QVERIFY(!ensurePrivateDirectory(runtime));
+        QCOMPARE(::lstat(runtimePath.constData(), &info), 0);
+        QCOMPARE(info.st_mode & 07777, 0755);
+
+        const QByteArray link = QFile::encodeName(home.paths.runtime + "/alias");
+        QCOMPARE(::symlink(QFile::encodeName(state).constData(), link.constData()), 0);
+        QVERIFY(!ensurePrivateDirectory(QFile::decodeName(link)));
+        QVERIFY(!ensurePrivateDirectory(home.paths.runtime + "/missing/aisle"));
     }
 };
 
