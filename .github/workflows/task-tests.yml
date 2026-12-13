@@ -11,20 +11,18 @@ on:
 permissions:
   contents: read
 
+env:
+  BASE: ${{ github.event.pull_request.base.sha }}
+  HEAD: ${{ github.event.pull_request.head.sha }}
+  BRANCH: ${{ github.head_ref }}
+  TOOLCHAIN: archlinux:base-devel@sha256:25f10772416c8021a1a6bbdc2598c76b71645cc405335b52c02d13bdf37059a3
+
 jobs:
-  test:
-    name: ${{ matrix.phase }}
+  green:
     runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        phase: ${{ fromJSON((inputs.nightly || startsWith(github.head_ref, 'infra/')) && '["green"]' || '["red","green"]') }}
     env:
-      BASE: ${{ github.event.pull_request.base.sha }}
-      HEAD: ${{ github.event.pull_request.head.sha }}
-      BRANCH: ${{ github.head_ref }}
-      TOOLCHAIN: archlinux:base-devel@sha256:25f10772416c8021a1a6bbdc2598c76b71645cc405335b52c02d13bdf37059a3
-    steps:
+      PHASE: green
+    steps: &task_steps
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           ref: ${{ inputs.nightly && 'master' || github.event.pull_request.head.sha }}
@@ -34,8 +32,6 @@ jobs:
       - name: Read expected tests and select the task commit
         if: ${{ ! inputs.nightly }}
         shell: bash
-        env:
-          PHASE: ${{ matrix.phase }}
         run: |
           if [[ "$BRANCH" =~ ^infra/[^/]+$ ]]; then
             exit 0
@@ -72,8 +68,6 @@ jobs:
 
       - name: Run Qt Test with loopback only
         shell: bash
-        env:
-          PHASE: ${{ matrix.phase }}
         run: |
           mkdir -p build/ci-home
           result=0
@@ -114,3 +108,10 @@ jobs:
       - name: Report the seed on failure
         if: failure() && inputs.nightly && env.AISLE_PROPERTY_SEED != ''
         run: echo "::error::Nightly run failed with AISLE_PROPERTY_SEED=$AISLE_PROPERTY_SEED. Reproduce with AISLE_PROPERTY_SEED=$AISLE_PROPERTY_SEED bin/test."
+
+  red:
+    if: ${{ ! inputs.nightly && ! startsWith(github.head_ref, 'infra/') }}
+    runs-on: ubuntu-24.04
+    env:
+      PHASE: red
+    steps: *task_steps

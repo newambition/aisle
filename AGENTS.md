@@ -60,7 +60,7 @@ When documents seem to disagree: `docs/spec.md` decides behaviour, `docs/contrac
 
 ### 3.1 One task at a time
 
-1. Pick the next task (§2 router). Work on **one task per branch and pull request**, named `T<nn>-<short-slug>`. Infrastructure branches use `infra/<slug>` and run green CI only.
+1. Pick the next task (§2 router). Work on **one task per branch and pull request**, named `T<nn>-<short-slug>`. Infrastructure branches use `infra/<slug>`. Green CI runs and GitHub records the red job as skipped.
 2. Read the task's row in `docs/tasks.md` §3.2, its tests in §4.3, and every requirement and contract it cites.
 3. Follow the test-first protocol (§3.2 below).
 4. Meet the Definition of Done (`docs/tasks.md` §3.1). Then stop and report; don't start the next task unasked.
