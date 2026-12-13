@@ -789,3 +789,4 @@ Findings and changes to these contracts and their corresponding requirements.
 | NFR-009 | `checkupdates` runs `pacman -Sy` against its own temporary database | NFR-009 counts only invocations against the system database |
 | NFR-031 | Update checks make one `git ls-remote` per AUR update candidate | NFR-031 covers reviews (≤ 2) and update checks (≤ 1 per candidate) |
 | NFR-017 | Direct HTTP and delegated network access needed distinct scope. Some Flathub screenshots are hosted upstream. | Limit direct HTTP to the spec allowlist, preserve the documented Git and repository-mirror requests, and omit upstream-hosted Flathub screenshots (§5, §8.11). |
+| NFR-021 | The file allowlist omitted the lock files and sibling temporary files specified in §1.1. SIGKILL can leave a temporary file in place. | List the three lock files and the specified sibling temporary files in NFR-021. Keep the lock files in place so all contenders use the same inode. |

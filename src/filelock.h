@@ -16,4 +16,5 @@ public:
 
 private:
     Status state = Status::Error;
+    int descriptor = -1;
 };
