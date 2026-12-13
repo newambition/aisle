@@ -484,7 +484,7 @@
 | NFR-033 | The system shall request enrichment icons only for listings visible on screen. | PLAN |
 | NFR-019 | The system shall send no usage data. | PLAN |
 | NFR-020 | [Later] While the user has not enabled opt-in signals, the system shall send no usage data; the setting shall default to disabled. | PLAN |
-| NFR-021 | The system shall persist only `aur-reviews.json` and `settings.json` in `~/.local/state/aisle/`; `aur-meta-ext.json.gz`, `flathub-<arch>.xml.gz`, `match-index.json`, `fetch-state.json` and in-progress `*.part` downloads in `~/.cache/aisle/`; and status files, `aisle.sock` and `review-<pkgbase>/` clones in `$XDG_RUNTIME_DIR/aisle/`. | PLAN |
+| NFR-021 | The system shall persist only `aur-reviews.json`, `settings.json`, `aur-reviews.lock` and `settings.lock` in `~/.local/state/aisle/`; `aur-meta-ext.json.gz`, `flathub-<arch>.xml.gz`, `match-index.json`, `fetch-state.json`, `fetch-state.lock` and in-progress `*.part` downloads in `~/.cache/aisle/`; status files, `aisle.sock` and `review-<pkgbase>/` clones in `$XDG_RUNTIME_DIR/aisle/`; and the sibling `<file>.tmp` files specified by contracts §1.1, including those left by an interrupted write. | PLAN |
 | NFR-022 | The system shall create `$XDG_RUNTIME_DIR/aisle/` with mode 0700 and status files with mode 0600. | PLAN |
 | NFR-023 | The system shall write no keyboard input from the shelf to any file or log. | PLAN |
 

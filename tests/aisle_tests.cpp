@@ -4,6 +4,7 @@
 
 int runBuildTests(const QStringList &arguments);
 int runCoreTests(const QStringList &arguments);
+int runCoreChild(const QStringList &arguments);
 
 int main(int argc, char **argv)
 {
@@ -16,6 +17,9 @@ int main(int argc, char **argv)
     } suites[] = {{"build", runBuildTests}, {"core", runCoreTests}};
 
     auto arguments = app.arguments();
+    if (arguments.value(1) == "--child-write" || arguments.value(1) == "--child-lock")
+        return runCoreChild(arguments);
+
     if (arguments.value(1) == "--suite") {
         const QString name = arguments.value(2);
         for (const auto &suite : suites) {
