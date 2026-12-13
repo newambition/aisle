@@ -5,7 +5,7 @@
 #include <array>
 
 namespace {
-constexpr quint32 propertySeed = 0xA151E;
+constexpr quint32 defaultPropertySeed = 0xA151E;
 constexpr int propertyCases = 10000;
 
 QString packageName(QRandomGenerator &random, int length)
@@ -29,7 +29,7 @@ QString nameMutation(QRandomGenerator &random, int type, QString name)
     return name.insert(random.bounded(1, int(name.size()) + 1), forbidden.at(type - 3));
 }
 
-QString failureDetail(const QString &input)
+QString failureDetail(quint32 propertySeed, const QString &input)
 {
     return QString("seed=%1 input UTF-8 bytes=%2").arg(propertySeed)
         .arg(QString::fromLatin1(input.toUtf8().toHex()));

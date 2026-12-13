@@ -5,7 +5,7 @@
 
 MODULES = [
     ("M01", "Build and test harness", "`aisle.pro`, `bin/build`, `bin/test`, `bin/install`, `tests/`, shared fakes (`FakeProcessRunner`, `FakeHttpServer`, `ManualClock`, `TempHome`)"),
-    ("M02", "Core", "`ids.{h,cpp}` (R1–R11, package names), `errors.{h,cpp}` (§6), `atomicfile.{h,cpp}`, `filelock.{h,cpp}`, `paths.{h,cpp}`, `clock.{h,cpp}`"),
+    ("M02", "Core", "`resourceids.{h,cpp}` (R1–R11, package names), `errors.{h,cpp}` (§6), `atomicfile.{h,cpp}`, `filelock.{h,cpp}`, `seams.h` (Paths, Clock, ProcessRunner)"),
     ("M03", "Step runner", "`steprunner.{h,cpp}`: `aisle step` (API-05)"),
     ("M04", "Shelf", "`shelf.{h,cpp}`, `Shelf.qml`: `QMLTermSession` wrapper, status-file watcher"),
     ("M05", "Transactions", "`queue.{h,cpp}`, `planner.{h,cpp}`, `transaction.{h,cpp}`, `engine.{h,cpp}`"),
