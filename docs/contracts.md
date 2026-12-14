@@ -497,7 +497,7 @@ Envelope (CLI `--json` stdout on failure, backend method errors, notifications):
 {"error": {"code": "E_DOWNLOAD_BUDGET", "message": "AUR data was downloaded 12 times in the last 24 h. Using data from 3 h ago.", "retryable": true, "retry_after_s": 5400, "details": {"downloads_24h": 12}}}
 ```
 
-`retryable` means the same request can succeed when repeated unchanged and without user intervention. “yes” serialises as `true`; “no” and “after user action” serialise as `false`. A numeric `retry_after_s` is that integer. A rule-based delay is the integer seconds remaining from now, computed at runtime using `Clock`. “—” serialises as `null`, including for retryable errors with no fixed delay such as `E_TX_RUNNING`. Error envelopes exclude both `W_*` codes. Report `W_THEME_FALLBACK` on stderr only and convey `W_DUMP_STALE` through the existing successful-response fields.
+`retryable` means the same request can succeed when repeated unchanged and without user intervention. “yes” serialises as `true`. Both “no” and “after user action” serialise as `false`. A numeric `retry_after_s` is that integer. A rule-based delay is the integer seconds remaining from now, computed at runtime using `Clock`. “—” serialises as `null`, including for retryable errors with no fixed delay such as `E_TX_RUNNING`. Error envelopes exclude both `W_*` codes. Report `W_THEME_FALLBACK` on stderr only and convey `W_DUMP_STALE` through the existing successful-response fields.
 
 | Code | Message template | Retryable | `retry_after_s` | Spec |
 |---|---|---|---|---|

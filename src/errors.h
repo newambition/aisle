@@ -25,12 +25,13 @@ struct Definition {
 struct Report {
     QString code;
     QString message;
-    bool retryable;
+    bool retryable = false;
     std::optional<qint64> retryAfterSeconds;
     QJsonObject details;
 };
 
 const QList<Definition> &definitions();
+// For rule-based delays, pass the oldest download, suspension deadline, or last manual check.
 std::optional<Report> make(QStringView code, const Clock &clock, const QStringList &arguments = {},
                            const QJsonObject &details = {}, const QDateTime &delayReference = {});
 std::optional<QJsonObject> toEnvelope(const Report &report);
