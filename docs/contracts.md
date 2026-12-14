@@ -497,6 +497,8 @@ Envelope (CLI `--json` stdout on failure, backend method errors, notifications):
 {"error": {"code": "E_DOWNLOAD_BUDGET", "message": "AUR data was downloaded 12 times in the last 24 h. Using data from 3 h ago.", "retryable": true, "retry_after_s": 5400, "details": {"downloads_24h": 12}}}
 ```
 
+`retryable` means the same request can succeed when repeated unchanged and without user intervention. “yes” serialises as `true`; “no” and “after user action” serialise as `false`. A numeric `retry_after_s` is that integer. A rule-based delay is the integer seconds remaining from now, computed at runtime using `Clock`. “—” serialises as `null`, including for retryable errors with no fixed delay such as `E_TX_RUNNING`. Error envelopes exclude both `W_*` codes. Report `W_THEME_FALLBACK` on stderr only and convey `W_DUMP_STALE` through the existing successful-response fields.
+
 | Code | Message template | Retryable | `retry_after_s` | Spec |
 |---|---|---|---|---|
 | `E_INVALID_NAME` | "“%1” is not a valid package name." | no | — | UNW-032 |
@@ -790,3 +792,4 @@ Findings and changes to these contracts and their corresponding requirements.
 | NFR-031 | Update checks make one `git ls-remote` per AUR update candidate | NFR-031 covers reviews (≤ 2) and update checks (≤ 1 per candidate) |
 | NFR-017 | Direct HTTP and delegated network access needed distinct scope. Some Flathub screenshots are hosted upstream. | Limit direct HTTP to the spec allowlist, preserve the documented Git and repository-mirror requests, and omit upstream-hosted Flathub screenshots (§5, §8.11). |
 | NFR-021 | The file allowlist omitted the lock files and sibling temporary files specified in §1.1. SIGKILL can leave a temporary file in place. | List the three lock files and the specified sibling temporary files in NFR-021. Keep the lock files in place so all contenders use the same inode. |
+| EVT-039, EVT-040 | §6 needed a mapping from the retry rules to JSON and a definition of how warnings are reported. | Define the boolean, integer and null encodings, use `Clock` for rule-based delays, and keep warnings out of error envelopes. |

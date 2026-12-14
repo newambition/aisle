@@ -1,7 +1,7 @@
 # Implementation Tasks: Test-First Sequencing
 
 > Inputs: `project.md`, `spec.md`, `contracts.md` (28 Nov 2026).
-> 58 tasks in 17 vertical slices; 278 tests; 241 in-scope requirements, each covered by at least one test.
+> 58 tasks in 17 vertical slices; 281 tests; 241 in-scope requirements, each covered by at least one test.
 > Generated from structured data and checked for coverage, dependency order and contract references before writing.
 
 ---
@@ -282,6 +282,9 @@ A task is done only when all of these hold:
 | TST-05.1 | U | Table test: each §6 code has the documented retryable value and message placeholders | — (enabler) |
 | TST-05.2 | U | Envelope serialises to `{"error":{code,message,retryable,retry_after_s,details}}` and parses back | EVT-040 |
 | TST-05.3 | U | Every `E_*` maps to CLI exit 1; every `W_*` leaves the exit code unchanged | EVT-039 |
+| TST-05.4 | U | An error marked after user action serialises with `retryable: false` and a null delay | EVT-040 |
+| TST-05.5 | U | The §6 rule-based delays track `ManualClock` as integer seconds remaining | EVT-040 |
+| TST-05.6 | U | Both `W_*` warnings are rejected by the error-envelope serialiser and parser | EVT-040 |
 
 #### S01 Step execution (risk first)
 
@@ -923,7 +926,7 @@ Contract references are those cited by the tasks that implement the requirement.
 | EVT-037 | API-27, API-28, API-29, API-30, §8.9 | T50 | TST-50.3 |
 | EVT-038 | API-27, API-28, API-29, API-30, §8.9 | T50 | TST-50.4 |
 | EVT-039 | API-02, API-03, API-04, §6 | T05, T15, T48 | TST-05.3, TST-15.2, TST-15.3, TST-48.3 |
-| EVT-040 | API-02, API-03, API-04, §6 | T05, T15, T48 | TST-05.2, TST-15.1, TST-48.1, TST-48.2 |
+| EVT-040 | API-02, API-03, API-04, §6 | T05, T15, T48 | TST-05.2, TST-05.4, TST-05.5, TST-05.6, TST-15.1, TST-48.1, TST-48.2 |
 | EVT-041 | API-14, API-15, API-16, §7.4 | T39 | TST-39.4 |
 | EVT-042 | API-01, API-02, API-07, API-08, API-19, API-31 | T36 | TST-36.6 |
 | EVT-043 | API-18 | T42 | TST-42.1 |
@@ -1102,7 +1105,7 @@ Contract references are those cited by the tasks that implement the requirement.
 | In scope and covered by ≥ 1 test | 241 |
 | Withdrawn | 3 |
 | Deferred (Later) | 2 |
-| Tests | 278 (Unit 126, Property 19, Integration 48, QML harness 39, Lint/static 11, System (VM) 32, Manual/analysis 3) |
+| Tests | 281 (Unit 129, Property 19, Integration 48, QML harness 39, Lint/static 11, System (VM) 32, Manual/analysis 3) |
 
 ---
 
