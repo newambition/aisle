@@ -1,12 +1,16 @@
 #include "fakes.h"
 #include "resourceids_cases.h"
 #include "../src/atomicfile.h"
+#include "../src/errors.h"
 #include "../src/filelock.h"
 #include <QDeadlineTimer>
+#include <QHash>
+#include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QScopeGuard>
 #include <QtTest>
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <sys/stat.h>
@@ -64,6 +68,37 @@ bool sendChildByte(QProcess &child)
 {
     return child.write("x", 1) == 1 && child.waitForBytesWritten(childTimeoutMs);
 }
+
+struct ContractCode {
+    QString code;
+    QString warning;
+    QString message;
+    QString retry;
+    QString delay;
+};
+
+QList<ContractCode> contractCodes()
+{
+    QFile file("docs/contracts.md");
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    const QString contracts = QString::fromUtf8(file.readAll());
+    const qsizetype start = contracts.indexOf("\n## 6. Error model\n");
+    const qsizetype end = contracts.indexOf("\n## 7.", start);
+    if (start < 0 || end <= start)
+        return {};
+    const QRegularExpression row(
+        "^\\| `([EW]_[A-Z_]+)` \\| (?:(\\([^)]*\\)) )?\"([^\"]+)\" \\| ([^|]+) \\| ([^|]+) \\|",
+        QRegularExpression::MultilineOption);
+    QList<ContractCode> rows;
+    for (const auto &match : row.globalMatch(contracts.mid(start, end - start))) {
+        rows.append({match.captured(1), match.captured(2), match.captured(3),
+                     match.captured(4).trimmed(), match.captured(5).trimmed()});
+    }
+    return rows;
+}
+
+const auto errorTestTime = QDateTime::fromString("2026-11-28T09:14:03Z", Qt::ISODate);
 }
 
 int runCoreChild(const QStringList &arguments)
@@ -308,6 +343,203 @@ private slots:
         QCOMPARE(::symlink(QFile::encodeName(state).constData(), link.constData()), 0);
         QVERIFY(!ensurePrivateDirectory(QFile::decodeName(link)));
         QVERIFY(!ensurePrivateDirectory(home.paths.runtime + "/missing/aisle"));
+    }
+
+    void tst_TST_05_1_matchesEveryContractCode()
+    {
+        using namespace Errors;
+        const auto rows = contractCodes();
+        QCOMPARE(rows.size(), 35);
+        const auto &table = definitions();
+        QCOMPARE(table.size(), rows.size());
+        const QHash<QString, Retry> retryValues{
+            {"no", Retry::No}, {"yes", Retry::Yes}, {"after user action", Retry::AfterUserAction},
+            {"—", Retry::NotApplicable}};
+        const QHash<QString, Delay> delayRules{
+            {"—", Delay::None}, {"until oldest download + 86400", Delay::DownloadBudget},
+            {"until `suspended_until[host]`", Delay::HostSuspended}, {"`60 − elapsed`", Delay::Recheck}};
+
+        const ManualClock clock(errorTestTime);
+        QSet<QString> seen;
+        for (const auto &row : rows) {
+            QVERIFY2(!seen.contains(row.code), qPrintable(row.code));
+            seen.insert(row.code);
+            const auto entry = std::find_if(table.cbegin(), table.cend(), [&row](const Definition &value) {
+                return row.code == QLatin1StringView(value.code);
+            });
+            QVERIFY2(entry != table.cend(), qPrintable(row.code));
+            QCOMPARE(QString::fromUtf8(entry->messageTemplate), row.message);
+            QVERIFY2(retryValues.contains(row.retry), qPrintable(row.code));
+            QCOMPARE(entry->retry, retryValues.value(row.retry));
+            const Kind kind = row.warning.isEmpty() ? Kind::Error
+                : row.warning == "(warning, stderr only)" ? Kind::StderrWarning : Kind::Warning;
+            QCOMPARE(entry->kind, kind);
+
+            bool numeric = false;
+            const int seconds = row.delay.toInt(&numeric);
+            QVERIFY2(numeric || delayRules.contains(row.delay), qPrintable(row.code));
+            QCOMPARE(entry->delay, numeric ? Delay::Fixed : delayRules.value(row.delay));
+            if (numeric)
+                QCOMPARE(entry->fixedDelaySeconds, seconds);
+
+            QStringList arguments;
+            QString rendered = row.message;
+            for (int i = 1; i <= 9; ++i) {
+                const QString token = "%" + QString::number(i);
+                if (row.message.contains(token)) {
+                    const QString argument = "<value-" + QString::number(i) + ">";
+                    arguments.append(argument);
+                    rendered.replace(token, argument);
+                }
+            }
+            QCOMPARE(entry->argumentCount, arguments.size());
+            const auto report = make(row.code, clock, arguments, {}, errorTestTime);
+            QVERIFY2(report.has_value(), qPrintable(row.code));
+            QCOMPARE(report->message, rendered);
+            QCOMPARE(report->retryable, row.retry == "yes");
+            if (numeric) {
+                QVERIFY2(report->retryAfterSeconds.has_value(), qPrintable(row.code));
+                QCOMPARE(*report->retryAfterSeconds, seconds);
+            } else if (row.delay == "—") {
+                QVERIFY2(!report->retryAfterSeconds.has_value(), qPrintable(row.code));
+            }
+        }
+
+        QVERIFY(!make(u"E_UNKNOWN", clock));
+        QVERIFY(!make(u"E_INVALID_NAME", clock));
+        const auto literal = make(u"E_REVIEW_FETCH", clock, {"literal %2", "failure"});
+        QVERIFY(literal.has_value());
+        QCOMPARE(literal->message, "Couldn't fetch literal %2's build files: failure.");
+    }
+
+    void tst_TST_05_2_roundTripsAndValidatesEnvelope()
+    {
+        using namespace Errors;
+        const Report example{
+            "E_DOWNLOAD_BUDGET",
+            "AUR data was downloaded 12 times in the last 24 h. Using data from 3 h ago.",
+            true, 5400, {{"downloads_24h", 12}}};
+        const QJsonObject expected{{"error", QJsonObject{
+            {"code", example.code}, {"message", example.message},
+            {"retryable", true}, {"retry_after_s", 5400}, {"details", example.details}}}};
+
+        const auto encoded = toEnvelope(example);
+        QVERIFY(encoded.has_value());
+        QCOMPARE(*encoded, expected);
+        const QByteArray wire = QJsonDocument(*encoded).toJson(QJsonDocument::Compact);
+        const auto decoded = fromEnvelope(QJsonDocument::fromJson(wire).object());
+        QVERIFY(decoded.has_value());
+        QCOMPARE(decoded->code, example.code);
+        QCOMPARE(decoded->message, example.message);
+        QCOMPARE(decoded->retryable, example.retryable);
+        QVERIFY(decoded->retryAfterSeconds.has_value());
+        QCOMPARE(*decoded->retryAfterSeconds, 5400);
+        QCOMPARE(decoded->details, example.details);
+
+        const ManualClock clock(errorTestTime);
+        const auto transaction = make(u"E_TX_RUNNING", clock);
+        QVERIFY(transaction.has_value());
+        const auto noDelay = toEnvelope(*transaction);
+        QVERIFY(noDelay.has_value());
+        const auto error = noDelay->value("error").toObject();
+        QCOMPARE(error.value("retryable"), QJsonValue(true));
+        QCOMPARE(error.value("retry_after_s"), QJsonValue(QJsonValue::Null));
+        const auto noDelayDecoded = fromEnvelope(*noDelay);
+        QVERIFY(noDelayDecoded.has_value());
+        QVERIFY(!noDelayDecoded->retryAfterSeconds.has_value());
+
+        const QJsonObject fields = expected.value("error").toObject();
+        for (const auto &key : fields.keys()) {
+            auto missing = fields;
+            missing.remove(key);
+            QVERIFY2(!fromEnvelope({{"error", missing}}), qPrintable(key));
+        }
+        for (const QJsonValue &invalidDelay : {QJsonValue(1.5), QJsonValue(-1), QJsonValue("5400")}) {
+            auto invalid = fields;
+            invalid.insert("retry_after_s", invalidDelay);
+            QVERIFY(!fromEnvelope({{"error", invalid}}));
+        }
+        auto invalid = fields;
+        invalid.insert("retryable", "true");
+        QVERIFY(!fromEnvelope({{"error", invalid}}));
+        invalid = fields;
+        invalid.insert("details", QJsonValue(QJsonValue::Null));
+        QVERIFY(!fromEnvelope({{"error", invalid}}));
+        invalid = fields;
+        invalid.insert("code", "E_UNKNOWN");
+        QVERIFY(!fromEnvelope({{"error", invalid}}));
+    }
+
+    void tst_TST_05_3_mapsAllCliExitCodes()
+    {
+        const auto rows = contractCodes();
+        QCOMPARE(rows.size(), 35);
+        for (const auto &row : rows) {
+            for (int current : {0, 1, 42}) {
+                const int expected = row.code.startsWith("E_") ? 1 : current;
+                QCOMPARE(Errors::cliExitCode(row.code, current), expected);
+            }
+        }
+    }
+
+    void tst_TST_05_4_userActionIsNotRetryable()
+    {
+        const ManualClock clock(errorTestTime);
+        const auto report = Errors::make(u"E_REVIEW_REQUIRED", clock, {"obsidian-bin"});
+        QVERIFY(report.has_value());
+        QCOMPARE(report->message, "Review obsidian-bin's build files first.");
+        const auto envelope = Errors::toEnvelope(*report);
+        QVERIFY(envelope.has_value());
+        const QJsonObject error = envelope->value("error").toObject();
+        QCOMPARE(error.value("retryable"), QJsonValue(false));
+        QCOMPARE(error.value("retry_after_s"), QJsonValue(QJsonValue::Null));
+    }
+
+    void tst_TST_05_5_computesRuleBasedDelaysFromClock()
+    {
+        ManualClock clock(errorTestTime);
+        const auto oldestDownload = errorTestTime.addSecs(-81000);
+        const auto suspendedUntil = errorTestTime.addSecs(43);
+        const auto lastRecheck = errorTestTime.addSecs(-17);
+        const auto verifyDelay = [&](QStringView code, const QStringList &arguments,
+                                     const QDateTime &reference, qint64 expected) {
+            const auto report = Errors::make(code, clock, arguments, {}, reference);
+            QVERIFY2(report.has_value(), qPrintable(code.toString()));
+            const auto envelope = Errors::toEnvelope(*report);
+            QVERIFY(envelope.has_value());
+            QCOMPARE(envelope->value("error").toObject().value("retry_after_s"), QJsonValue(expected));
+        };
+
+        verifyDelay(u"E_DOWNLOAD_BUDGET", {"3 h"}, oldestDownload, 5400);
+        verifyDelay(u"E_HOST_SUSPENDED", {"aur.archlinux.org", "1"}, suspendedUntil, 43);
+        verifyDelay(u"E_RECHECK_TOO_SOON", {"17", "43"}, lastRecheck, 43);
+        clock.advance(43000);
+        verifyDelay(u"E_DOWNLOAD_BUDGET", {"3 h"}, oldestDownload, 5357);
+        verifyDelay(u"E_HOST_SUSPENDED", {"aur.archlinux.org", "0"}, suspendedUntil, 0);
+        verifyDelay(u"E_RECHECK_TOO_SOON", {"60", "0"}, lastRecheck, 0);
+        clock.advance(5400000);
+        verifyDelay(u"E_DOWNLOAD_BUDGET", {"4 h"}, oldestDownload, 0);
+        QVERIFY(!Errors::make(u"E_DOWNLOAD_BUDGET", clock, {"4 h"}));
+    }
+
+    void tst_TST_05_6_rejectsWarningsInErrorEnvelopes()
+    {
+        const ManualClock clock(errorTestTime);
+        const auto valid = Errors::make(u"E_INVALID_NAME", clock, {"-"});
+        QVERIFY(valid.has_value());
+        QVERIFY(Errors::toEnvelope(*valid).has_value());
+
+        for (const auto code : {u"W_DUMP_STALE", u"W_THEME_FALLBACK"}) {
+            const QStringList arguments = QStringView(code) == u"W_DUMP_STALE"
+                ? QStringList{"3 h"} : QStringList{};
+            const auto warning = Errors::make(code, clock, arguments);
+            QVERIFY(warning.has_value());
+            QVERIFY(!Errors::toEnvelope(*warning));
+            const QJsonObject fields{{"code", warning->code}, {"message", warning->message},
+                                     {"retryable", false}, {"retry_after_s", QJsonValue::Null},
+                                     {"details", QJsonObject{}}};
+            QVERIFY(!Errors::fromEnvelope({{"error", fields}}));
+        }
     }
 };
 

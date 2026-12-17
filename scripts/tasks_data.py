@@ -92,6 +92,9 @@ TASKS = [
              (1, "U", "Table test: each §6 code has the documented retryable value and message placeholders", []),
              (2, "U", "Envelope serialises to `{\"error\":{code,message,retryable,retry_after_s,details}}` and parses back", ["EVT-040"]),
              (3, "U", "Every `E_*` maps to CLI exit 1; every `W_*` leaves the exit code unchanged", ["EVT-039"]),
+             (4, "U", "An error marked after user action serialises with `retryable: false` and a null delay", ["EVT-040"]),
+             (5, "U", "The §6 rule-based delays track `ManualClock` as integer seconds remaining", ["EVT-040"]),
+             (6, "U", "Both `W_*` warnings are rejected by the error-envelope serialiser and parser", ["EVT-040"]),
          ]),
     # ---------------- S01 ----------------
     dict(id="T06", module="M03", title="Build the step runner (`aisle step`)", deps=["T03", "T04"],
