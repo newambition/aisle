@@ -81,21 +81,22 @@ bool ListingModel::matches(int li) const {
     const Facts f = facts(li);
     if (!f.visible || !f.source || !passesState(li, f))
         return false;
+    const bool allowPackages = m_filter.includePackages;
     if (m_filter.tab == "installed")
-        return f.explicitInstalled;
-    // A search looks through everything, whatever the category.
+        return f.explicitInstalled && (allowPackages || l.isGui());
+    // A search looks through everything, whatever the category, defaulting to GUI apps.
     if (!m_filter.query.trimmed().isEmpty())
-        return true;
+        return allowPackages || l.isGui();
     // Browsing leaves out the AUR's long tail.
     if (!l.curated)
         return false;
     if (m_filter.category == "all")
         return true;
     if (m_filter.category == "omarchy")
-        return f.omarchy;
+        return f.omarchy && (allowPackages || l.isGui());
     if (m_filter.category == "apps")
-        return l.rich;
-    return l.rich && Catalog::categoryOf(l.categories) == m_filter.category;
+        return l.isGui();
+    return l.isGui() && Catalog::categoryOf(l.categories) == m_filter.category;
 }
 
 QHash<QString, int> ListingModel::categoryCounts() const {
@@ -107,17 +108,17 @@ QHash<QString, int> ListingModel::categoryCounts() const {
         const Facts f = facts(li);
         if (!f.visible)
             continue;
-        // The Installed tab's count ignores the filters: it's how many apps
-        // you have.
-        if (f.anyExplicit)
-            ++counts["@installed"];
         const Listing &l = listings[li];
+        // The Installed tab's count ignores the source/state filters: it's how
+        // many items the Installed tab will show.
+        if (f.anyExplicit && (m_filter.includePackages || l.isGui()))
+            ++counts["@installed"];
         if (!f.source || !passesState(li, f) || !l.curated)
             continue;
         ++counts["all"];
-        if (f.omarchy)
+        if (f.omarchy && (m_filter.includePackages || l.isGui()))
             ++counts["omarchy"];
-        if (l.rich) {
+        if (l.isGui()) {
             ++counts["apps"];
             const QString category = Catalog::categoryOf(l.categories);
             if (!category.isEmpty())
@@ -132,16 +133,21 @@ void ListingModel::refresh() {
     m_rows.clear();
     m_total = 0;
     m_installed = 0;
+    m_hiddenPackages = 0;
     if (m_catalog) {
         const auto &listings = m_catalog->listings();
         QVector<QPair<int, int>> scored;
         QHash<int, int> votes; // listing -> its most-voted AUR package's votes
         const bool ranked = !m_filter.query.trimmed().isEmpty();
         const bool byVotes = !ranked && m_filter.source == "aur";
+        const bool checkHidden = !m_filter.includePackages &&
+                                 (ranked || m_filter.tab == "installed" || m_filter.category == "omarchy");
         for (int i = 0; i < listings.size(); ++i) {
-            if (!matches(i))
-                continue;
             const Listing &l = listings[i];
+            const bool isMatch = matches(i);
+            const bool hiddenCandidate = !isMatch && checkHidden && !l.isGui();
+            if (!isMatch && !hiddenCandidate)
+                continue;
             QStringList names;
             bool fromRepos = false;
             int mostVotes = -1;
@@ -154,6 +160,23 @@ void ListingModel::refresh() {
                     mostVotes = std::max(mostVotes, pkg.aur.votes);
                 else
                     fromRepos = true;
+            }
+            if (hiddenCandidate) {
+                const Facts f = facts(i);
+                if (!f.visible || !f.source || !passesState(i, f))
+                    continue;
+                if (m_filter.tab == "installed") {
+                    if (!f.explicitInstalled || (ranked && Catalog::score(l, m_filter.query, names) <= 0))
+                        continue;
+                } else if (ranked) {
+                    if (Catalog::score(l, m_filter.query, names) <= 0)
+                        continue;
+                } else if (m_filter.category == "omarchy") {
+                    if (!l.curated || !f.omarchy)
+                        continue;
+                }
+                ++m_hiddenPackages;
+                continue;
             }
             int s = Catalog::score(l, m_filter.query, names);
             if (s <= 0)

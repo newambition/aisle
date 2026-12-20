@@ -8,7 +8,7 @@ Item {
     implicitHeight: 44
 
     readonly property var model: backend.listings
-    readonly property bool appCategory: backend.category !== "all" && backend.category !== "omarchy"
+    readonly property bool appCategory: backend.category !== "all" && (backend.category !== "omarchy" || !backend.includePackages)
 
     function countText() {
         translator.language // re-format on a language switch

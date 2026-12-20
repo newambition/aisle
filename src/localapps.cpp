@@ -38,6 +38,8 @@ AppData parseDesktop(const QByteArray &contents) {
             hidden = true;
         else if (key == "Type" && value != "Application")
             hidden = true;
+        else if (key == "Terminal" && value == "true")
+            app.terminal = true;
     }
     return hidden ? AppData() : app;
 }
@@ -55,13 +57,21 @@ AppData fromFiles(const QStringList &desktopFiles, const QStringList &metainfoFi
         }
     }
     // The .desktop entry fills in what metainfo left out, the icon above all.
+    // If a package ships several, prefer a visible GUI entry over a terminal one.
+    AppData desktop;
     for (const QString &path : desktopFiles) {
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly))
             continue;
-        const AppData desktop = parseDesktop(file.readAll());
-        if (desktop.name.isEmpty())
+        const AppData candidate = parseDesktop(file.readAll());
+        if (candidate.name.isEmpty())
             continue;
+        if (desktop.name.isEmpty() || (desktop.terminal && !candidate.terminal))
+            desktop = candidate;
+        if (!desktop.terminal)
+            break;
+    }
+    if (!desktop.name.isEmpty()) {
         if (app.name.isEmpty())
             app.name = desktop.name;
         if (app.summary.isEmpty())
@@ -72,7 +82,7 @@ AppData fromFiles(const QStringList &desktopFiles, const QStringList &metainfoFi
             app.categories = desktop.categories;
         if (app.keywords.isEmpty())
             app.keywords = desktop.keywords;
-        break;
+        app.terminal = desktop.terminal;
     }
     return app;
 }

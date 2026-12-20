@@ -207,14 +207,17 @@ void Catalog::build(const QByteArray &syncText, const QByteArray &localText, con
         if (!m_listingOf.contains(i))
             addListingForPackage(i, m_packages[i].source == Source::Aur ? "aur:" : "pkg:");
 
-    // Installed AUR apps describe themselves in their own .desktop and
-    // metainfo files; use those, so Installed shows their real icons.
+    // Installed apps without Arch AppStream data describe themselves in their
+    // own .desktop and metainfo files, so Installed shows their real icons and
+    // whether they're GUI or terminal apps.
     for (auto it = installedApps.cbegin(); it != installedApps.cend(); ++it) {
-        const int p = m_byKey.value("aur:" + it.key(), -1);
+        const int p = m_byName.value(it.key(), -1);
         const int li = p < 0 ? -1 : m_listingOf.value(p, -1);
         if (li < 0)
             continue;
         Listing &l = m_listings[li];
+        if (l.rich && l.borrowedFrom.isEmpty())
+            continue;
         const AppData &app = it.value();
         if (!app.name.isEmpty())
             l.name = app.name;
@@ -229,6 +232,7 @@ void Catalog::build(const QByteArray &syncText, const QByteArray &localText, con
         l.screenshots = app.screenshots;
         l.thumbnails = app.thumbnails;
         l.rich = true;
+        l.terminal = app.terminal;
         l.borrowedFrom = "local";
         l.haystack += ' ' + (app.name + ' ' + app.summary + ' ' + app.keywords.join(' ')).toLower();
     }

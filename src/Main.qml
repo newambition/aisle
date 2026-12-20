@@ -109,7 +109,7 @@ ApplicationWindow {
         }
         return qsTr("Any status")
     }
-    readonly property bool filtered: backend.sourceFilter.length > 0 || backend.stateFilter.length > 0
+    readonly property bool filtered: backend.sourceFilter.length > 0 || backend.stateFilter.length > 0 || backend.includePackages
     function channelLabel(channel) {
         switch (channel) {
         case "stable": return qsTr("Stable channel")
@@ -549,6 +549,20 @@ ApplicationWindow {
                     radius: theme.radius
                     border.color: ui.line
 
+                    id: listPanel
+                    readonly property bool packagesContext: backend.query.length > 0 || backend.tab === "installed" || backend.category === "omarchy"
+                    readonly property bool showPackagesFooter: backend.listings.count > 0 && packagesContext &&
+                        ((!backend.includePackages && backend.listings.hiddenPackageCount > 0) || backend.includePackages)
+                    function showPackagesLabel() {
+                        translator.language
+                        const hidden = backend.listings.hiddenPackageCount
+                        if (backend.query.length)
+                            return qsTr("Show %Ln matching packages", "", hidden)
+                        if (backend.tab === "installed")
+                            return qsTr("Show %Ln CLI & system packages", "", hidden)
+                        return qsTr("Show %Ln non-GUI packages", "", hidden)
+                    }
+
                     ListHeader {
                         id: listHeader
                         anchors.left: parent.left
@@ -560,7 +574,7 @@ ApplicationWindow {
                         id: list
                         anchors.fill: parent
                         anchors.topMargin: listHeader.height + 4
-                        anchors.bottomMargin: 4
+                        anchors.bottomMargin: (listPanel.showPackagesFooter ? packagesFooter.height : 0) + 4
                         clip: true
                         model: backend.listings
                         currentIndex: backend.currentRow
@@ -574,6 +588,23 @@ ApplicationWindow {
                             width: list.width
                             current: index === backend.currentRow
                             onClicked: { backend.currentRow = index; win.focusSurface() }
+                        }
+                    }
+
+                    Rectangle {
+                        id: packagesFooter
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        height: 44
+                        visible: listPanel.showPackagesFooter
+                        color: ui.panel
+                        Rectangle { anchors.top: parent.top; width: parent.width; height: 1; color: ui.line }
+                        HintButton {
+                            anchors.centerIn: parent
+                            height: 30
+                            text: backend.includePackages ? qsTr("Show GUI apps only") : listPanel.showPackagesLabel()
+                            onClicked: { backend.includePackages = !backend.includePackages; win.focusSurface() }
                         }
                     }
 
@@ -593,13 +624,25 @@ ApplicationWindow {
                             wrapMode: Text.WordWrap
                             color: ui.faint
                             font.pixelSize: 14
-                            text: backend.loading ? qsTr("Reading your packages…")
-                                : backend.query.length && win.filtered ? qsTr("Nothing matches “%1” with these filters. Press Esc twice to clear the search and the filters.").arg(backend.query)
-                                : backend.query.length ? (backend.aurEnabled ? qsTr("Nothing matches “%1”.").arg(backend.query)
-                                                                              : qsTr("Nothing matches “%1”. Press A to search the AUR too.").arg(backend.query))
-                                : win.filtered ? qsTr("Nothing here matches your filters. Press Esc to clear them.")
-                                : backend.tab === "installed" ? qsTr("Nothing installed here yet.")
-                                : qsTr("Nothing in this category.")
+                            text: {
+                                translator.language
+                                if (backend.loading) return qsTr("Reading your packages…")
+                                if (!backend.includePackages && backend.listings.hiddenPackageCount > 0)
+                                    return backend.query.length ? qsTr("No GUI apps match “%1”.").arg(backend.query)
+                                                                : qsTr("No GUI apps here.")
+                                if (backend.query.length && win.filtered) return qsTr("Nothing matches “%1” with these filters. Press Esc twice to clear the search and the filters.").arg(backend.query)
+                                if (backend.query.length) return backend.aurEnabled ? qsTr("Nothing matches “%1”.").arg(backend.query)
+                                                                                    : qsTr("Nothing matches “%1”. Press A to search the AUR too.").arg(backend.query)
+                                if (win.filtered) return qsTr("Nothing here matches your filters. Press Esc to clear them.")
+                                if (backend.tab === "installed") return qsTr("Nothing installed here yet.")
+                                return qsTr("Nothing in this category.")
+                            }
+                        }
+                        HintButton {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            visible: !backend.loading && !backend.includePackages && backend.listings.hiddenPackageCount > 0
+                            text: listPanel.showPackagesLabel()
+                            onClicked: { backend.includePackages = true; win.focusSurface() }
                         }
                     }
                 }

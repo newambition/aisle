@@ -170,6 +170,7 @@ int search(const QStringList &args) {
     ListingModel::Filter filter;
     filter.query = term;
     filter.category = "all";
+    filter.includePackages = true;
     filter.aur = aur;
     model.setFilter(filter);
 

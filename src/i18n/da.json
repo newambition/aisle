@@ -286,5 +286,20 @@
   "git isn't installed, so Aisle can't confirm the AUR packages you reviewed haven't changed.": "git er ikke installeret, så Aisle kan ikke bekræfte, at de AUR-pakker, du gennemgik, ikke er ændret.",
   "%1 changed on the AUR since you reviewed it. Review it again, then run.": "%1 er ændret i AUR, siden du gennemgik den. Gennemgå den igen, og kør derefter.",
   "Couldn't confirm with the AUR that %1 hasn't changed since your review. Try again.": "Kunne ikke bekræfte hos AUR, at %1 ikke er ændret siden din gennemgang. Prøv igen.",
-  "Couldn't save %1.": "Kunne ikke gemme %1."
+  "Couldn't save %1.": "Kunne ikke gemme %1.",
+  "Show GUI apps only": "Vis kun GUI-apps",
+  "Show %Ln matching packages": {
+    "one": "Vis %Ln matchende pakke",
+    "other": "Vis %Ln matchende pakker"
+  },
+  "Show %Ln CLI & system packages": {
+    "one": "Vis %Ln CLI- og systempakke",
+    "other": "Vis %Ln CLI- og systempakker"
+  },
+  "Show %Ln non-GUI packages": {
+    "one": "Vis %Ln ikke-GUI-pakke",
+    "other": "Vis %Ln ikke-GUI-pakker"
+  },
+  "No GUI apps match “%1”.": "Ingen GUI-apps matcher “%1”.",
+  "No GUI apps here.": "Ingen GUI-apps her."
 }

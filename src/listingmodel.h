@@ -13,6 +13,7 @@ class ListingModel : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(int total READ total NOTIFY countChanged)
     Q_PROPERTY(int installedCount READ installedCount NOTIFY countChanged)
+    Q_PROPERTY(int hiddenPackageCount READ hiddenPackageCount NOTIFY countChanged)
 
 public:
     enum Roles { IdRole = Qt::UserRole + 1, NameRole, SummaryRole, IconRole, RichRole, InstalledRole, SourcesRole,
@@ -28,6 +29,7 @@ public:
     struct Filter {
         QString tab = "browse", query, category = "apps";
         bool aur = false;
+        bool includePackages = false;
         QString source; // "", "repo", "omarchy", "aur"
         QString state; // "", "installed", "available", "updates", "queued"
     };
@@ -42,6 +44,8 @@ public:
     int total() const { return m_total; }
     // How many of the shown rows are installed.
     int installedCount() const { return m_installed; }
+    // How many non-GUI packages matched the current view but were hidden by the GUI-only default.
+    int hiddenPackageCount() const { return m_hiddenPackages; }
     int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : count(); }
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
@@ -85,5 +89,5 @@ private:
     const Catalog *m_catalog = nullptr;
     Filter m_filter;
     QVector<int> m_rows;
-    int m_total = 0, m_installed = 0;
+    int m_total = 0, m_installed = 0, m_hiddenPackages = 0;
 };

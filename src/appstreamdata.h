@@ -9,6 +9,7 @@
 struct AppData {
     QString id, name, summary, description, developer, icon, homepage, license;
     QStringList categories, screenshots, thumbnails, packages, keywords;
+    bool terminal = false;
 };
 
 // Reads Arch's AppStream catalogue (archlinux-appstream-data) through

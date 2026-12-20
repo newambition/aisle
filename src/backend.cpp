@@ -26,15 +26,17 @@ SystemSnapshot readSystem() {
         s.syncText = System::runCommand(expac, Catalog::syncArguments(), &code);
         s.localText = System::runCommand(expac, Catalog::localArguments(), &code);
     }
-    // Installed AUR packages: what their own files say about them.
+    // Installed packages (explicit or foreign): read their .desktop and
+    // metainfo files so Installed shows real icons and GUI/terminal status
+    // even when Arch's AppStream data doesn't cover them.
     QSet<QString> synced;
     for (const Package &p : Catalog::parseSync(s.syncText))
         synced.insert(p.name);
-    QStringList foreign;
+    QStringList inspected;
     for (const Package &p : Catalog::parseLocal(s.localText))
-        if (!synced.contains(p.name))
-            foreign << p.name;
-    s.installedApps = LocalApps::read(foreign);
+        if (p.explicitInstall || !synced.contains(p.name))
+            inspected << p.name;
+    s.installedApps = LocalApps::read(inspected);
     s.repoOrder = System::repoOrder();
     s.channel = System::channel();
     s.mirror = System::mirror();
@@ -463,6 +465,14 @@ void Backend::setStateFilter(const QString &state) {
     refilter();
 }
 
+void Backend::setIncludePackages(bool include) {
+    if (include == m_filter.includePackages)
+        return;
+    m_filter.includePackages = include;
+    emit filtersChanged();
+    refilter();
+}
+
 void Backend::cycleSourceFilter(int delta) {
     const QStringList all = ListingModel::sourceFilters();
     setSourceFilter(all[(all.indexOf(m_filter.source) + delta + all.size()) % all.size()]);
@@ -474,10 +484,11 @@ void Backend::cycleStateFilter(int delta) {
 }
 
 bool Backend::clearFilters() {
-    if (m_filter.source.isEmpty() && m_filter.state.isEmpty())
+    if (m_filter.source.isEmpty() && m_filter.state.isEmpty() && !m_filter.includePackages)
         return false;
     m_filter.source.clear();
     m_filter.state.clear();
+    m_filter.includePackages = false;
     emit filtersChanged();
     refilter();
     return true;

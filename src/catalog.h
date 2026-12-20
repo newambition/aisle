@@ -44,6 +44,8 @@ struct Listing {
     QStringList categories, screenshots, thumbnails;
     QString haystack; // lowercased text search runs over
     bool rich = false;
+    bool terminal = false;
+    bool isGui() const { return rich && !terminal; }
     // Where an AUR listing's icon, screenshots and description came from:
     // "flathub" (borrowed, matched by name or homepage), "local" (the
     // installed package's own .desktop and metainfo files), or "".

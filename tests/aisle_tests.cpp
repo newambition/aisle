@@ -204,7 +204,13 @@ private slots:
         QCOMPARE(m.count(), 1);
         f.category = "omarchy";
         m.setFilter(f);
+        QCOMPARE(m.count(), 0);
+        QCOMPARE(m.hiddenPackageCount(), 1);
+        f.includePackages = true;
+        m.setFilter(f);
         QCOMPARE(m.count(), 1);
+        QCOMPARE(m.hiddenPackageCount(), 0);
+        f.includePackages = false;
         f.category = "all";
         m.setFilter(f);
         QCOMPARE(m.count(), 4); // gimp, walker, libfoo, installed vopono-bin; not the AUR-only one
@@ -213,8 +219,21 @@ private slots:
         QCOMPARE(m.count(), 5);
         f.tab = "installed";
         m.setFilter(f);
+        QCOMPARE(m.count(), 0); // bare installed package hidden by GUI-only default
+        QCOMPARE(m.hiddenPackageCount(), 1);
+        f.includePackages = true;
+        m.setFilter(f);
         QCOMPARE(m.count(), 1);
+        f.includePackages = false;
         f.tab = "browse";
+        f.query = "libfoo";
+        m.setFilter(f);
+        QCOMPARE(m.count(), 0);
+        QCOMPARE(m.hiddenPackageCount(), 1);
+        f.includePackages = true;
+        m.setFilter(f);
+        QCOMPARE(m.count(), 1);
+        f.includePackages = false;
         f.query = "gimp";
         m.setFilter(f);
         QCOMPARE(m.count(), 1);
@@ -298,10 +317,13 @@ private slots:
         QCOMPARE(counts.value("graphics"), 2);
         QCOMPARE(counts.value("utilities"), 1);
         QCOMPARE(counts.value("omarchy"), 1);
-        QCOMPARE(counts.value("@installed"), 2);
+        QCOMPARE(counts.value("@installed"), 1); // GIMP is GUI; vopono-bin has no desktop data
         f.source = "omarchy"; // counts follow the filters, @installed doesn't
         m.setFilter(f);
         QCOMPARE(m.categoryCounts().value("graphics"), 0);
+        QCOMPARE(m.categoryCounts().value("@installed"), 1);
+        f.includePackages = true;
+        m.setFilter(f);
         QCOMPARE(m.categoryCounts().value("@installed"), 2);
     }
 
@@ -315,6 +337,10 @@ private slots:
         m.setCatalog(&c);
         ListingModel::Filter f;
         f.query = "thing";
+        m.setFilter(f);
+        QCOMPARE(m.count(), 0);
+        QCOMPARE(m.hiddenPackageCount(), ListingModel::SearchCap + 20);
+        f.includePackages = true;
         m.setFilter(f);
         QCOMPARE(m.count(), ListingModel::SearchCap);
         QCOMPARE(m.total(), ListingModel::SearchCap + 20);
@@ -499,6 +525,41 @@ private slots:
         QCOMPARE(l.name, QString("Vopono"));
         QCOMPARE(l.borrowedFrom, QString("local"));
         QVERIFY(l.rich);
+        QVERIFY(l.isGui());
+
+        const AppData term = LocalApps::parseDesktop("[Desktop Entry]\nType=Application\nName=Btop\n"
+                                                     "Comment=Resource monitor\nIcon=btop\nTerminal=true\n");
+        QCOMPARE(term.name, QString("Btop"));
+        QVERIFY(term.terminal);
+
+        // Installed repo/omarchy apps without Arch AppStream pick up local desktop metadata;
+        // Arch AppStream keeps precedence when present.
+        QTemporaryDir dir;
+        const QString guiDesktop = dir.path() + "/gui.desktop";
+        const QString termDesktop = dir.path() + "/term.desktop";
+        write(guiDesktop, "[Desktop Entry]\nType=Application\nName=Folio\nIcon=folio\nTerminal=false\n");
+        write(termDesktop, "[Desktop Entry]\nType=Application\nName=Folio CLI\nIcon=folio\nTerminal=true\n");
+        const AppData preferred = LocalApps::fromFiles({termDesktop, guiDesktop}, {});
+        QCOMPARE(preferred.name, QString("Folio"));
+        QVERIFY(!preferred.terminal);
+
+        Catalog mixed;
+        mixed.build(syncLine("omarchy", "folio", "1-1", "Notes") + syncLine("extra", "btop", "1-1", "Monitor") +
+                        syncLine("extra", "gimp", "3-1", "Images"),
+                    localLine("folio", "1-1") + localLine("btop", "1-1") + localLine("gimp", "3-1"),
+                    {"omarchy", "extra"}, {::app("org.gimp.GIMP", "GIMP", {"gimp"})},
+                    {{"folio", preferred}, {"btop", term}, {"gimp", term}});
+        const Listing &folioListing = mixed.listings()[mixed.listingOf(mixed.findPackage("folio"))];
+        QVERIFY(folioListing.rich);
+        QVERIFY(folioListing.isGui());
+        QCOMPARE(folioListing.borrowedFrom, QString("local"));
+        const Listing &btopListing = mixed.listings()[mixed.listingOf(mixed.findPackage("btop"))];
+        QVERIFY(btopListing.rich);
+        QVERIFY(btopListing.terminal);
+        QVERIFY(!btopListing.isGui());
+        const Listing &gimpListing = mixed.listings()[mixed.listingOf(mixed.findPackage("gimp"))];
+        QVERIFY(gimpListing.borrowedFrom.isEmpty());
+        QVERIFY(gimpListing.isGui());
     }
 
     void aurDependenciesResolveFromTheList() {
@@ -771,6 +832,9 @@ private slots:
         p.aur.pkgbase = "aur-thing";
         const_cast<Catalog &>(backend.catalog()).mergeAur({p});
         backend.setQuery("aur-thing");
+        QCOMPARE(backend.listings()->count(), 0);
+        QCOMPARE(backend.listings()->hiddenPackageCount(), 1);
+        backend.setIncludePackages(true);
         backend.setCurrentRow(0);
         QCOMPARE(backend.selected().value("name").toString(), QString("aur-thing"));
         QVERIFY(backend.toggleSelected());

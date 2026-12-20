@@ -62,6 +62,7 @@ class Backend : public QObject {
     Q_PROPERTY(bool aurEnabled READ aurEnabled WRITE setAurEnabled NOTIFY aurEnabledChanged)
     Q_PROPERTY(QString sourceFilter READ sourceFilter WRITE setSourceFilter NOTIFY filtersChanged)
     Q_PROPERTY(QString stateFilter READ stateFilter WRITE setStateFilter NOTIFY filtersChanged)
+    Q_PROPERTY(bool includePackages READ includePackages WRITE setIncludePackages NOTIFY filtersChanged)
     Q_PROPERTY(QStringList sourceFilters READ sourceFilters CONSTANT)
     Q_PROPERTY(QStringList stateFilters READ stateFilters CONSTANT)
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY countsChanged)
@@ -124,6 +125,8 @@ public:
     void setSourceFilter(const QString &source);
     QString stateFilter() const { return m_filter.state; }
     void setStateFilter(const QString &state);
+    bool includePackages() const { return m_filter.includePackages; }
+    void setIncludePackages(bool include);
     QStringList sourceFilters() const { return ListingModel::sourceFilters(); }
     QStringList stateFilters() const { return ListingModel::stateFilters(); }
     // Listings per category id under the current filters, and "@installed".

@@ -46,5 +46,17 @@
   "AUR list: %Ln packages": {
     "one": "AUR list: %Ln package",
     "other": "AUR list: %Ln packages"
+  },
+  "Show %Ln matching packages": {
+    "one": "Show %Ln matching package",
+    "other": "Show %Ln matching packages"
+  },
+  "Show %Ln CLI & system packages": {
+    "one": "Show %Ln CLI & system package",
+    "other": "Show %Ln CLI & system packages"
+  },
+  "Show %Ln non-GUI packages": {
+    "one": "Show %Ln non-GUI package",
+    "other": "Show %Ln non-GUI packages"
   }
 }
