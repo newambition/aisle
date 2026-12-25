@@ -10,6 +10,7 @@ LIBS += -lAppStreamQt -lz
 
 HEADERS += \
     src/aiexplainer.h \
+    src/aurreviewcontroller.h \
     src/appstreamdata.h \
     src/aur.h \
     src/aurscanner.h \
@@ -35,6 +36,7 @@ HEADERS += \
 SOURCES += \
     src/main.cpp \
     src/aiexplainer.cpp \
+    src/aurreviewcontroller.cpp \
     src/appstreamdata.cpp \
     src/aur.cpp \
     src/aurscanner.cpp \

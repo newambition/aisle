@@ -19,7 +19,7 @@ Checklist of improvements proposed for Aisle. Items are grouped by risk. Tick as
 
 ## Larger refactors
 
-- [ ] Extract AUR review/scan flow from `Backend` into a controller.
+- [x] Extract AUR review/scan flow from `Backend` into a controller.
 - [ ] Replace magic strings (kinds, actions) with enums.
 - [x] Automate companion plugin copy after transactions.
 - [x] Add i18n key-parity check (da/de/en).

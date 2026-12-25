@@ -1301,7 +1301,7 @@ private slots:
 
     void scanCacheDropsFailedFetch() {
         Backend backend(Backend::Options{});
-        backend.m_scanCache.insert(QStringLiteral("pkgbase"), ReviewData{});
+        backend.reviewController().m_scanCache.insert(QStringLiteral("pkgbase"), ReviewData{});
 
         ReviewData failed;
         failed.pkgbase = QStringLiteral("pkgbase");
@@ -1311,8 +1311,8 @@ private slots:
 
         backend.applyScanResults(results, QStringList{QStringLiteral("pkgbase")});
 
-        QVERIFY(!backend.m_scanCache.contains(QStringLiteral("pkgbase")));
-        QVERIFY(!backend.m_approved.contains(QStringLiteral("pkgbase")));
+        QVERIFY(!backend.reviewController().m_scanCache.contains(QStringLiteral("pkgbase")));
+        QVERIFY(!backend.reviewController().m_approved.contains(QStringLiteral("pkgbase")));
     }
 
     void cachedFile304KeepsFreshCopy() {

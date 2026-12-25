@@ -9,6 +9,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "aurreviewcontroller.h"
 #include "aiexplainer.h"
 #include "appstreamdata.h"
 #include "aur.h"
@@ -117,6 +118,8 @@ public:
     ListingModel *listings() { return &m_model; }
     TransactionRunner *runner() { return &m_runner; }
     const Catalog &catalog() const { return m_catalog; }
+    AurReviewController &reviewController() { return m_reviewController; }
+    const AurReviewController &reviewController() const { return m_reviewController; }
 
     QString tab() const { return m_filter.tab; }
     void setTab(const QString &tab);
@@ -146,8 +149,8 @@ public:
     // Checking the AUR for changes made since the user's review, right
     // before a run.
     bool verifying() const { return !m_pendingRun.isEmpty(); }
-    bool scanning() const { return !m_scanPending.isEmpty() || m_scanAfterResolve; }
-    AiExplainer *explainer() { return &m_explainer; }
+    bool scanning() const { return m_reviewController.scanning(); }
+    AiExplainer *explainer() { return m_reviewController.explainer(); }
     // Tests (and the loader) hand the index over here.
     void setAurIndex(const QVector<Package> &packages, const QVector<AppData> &flathub);
     QString aurError() const { return m_aurError; }
@@ -160,7 +163,7 @@ public:
     bool canUndo() const { return m_queue.canUndo(); }
     bool canRedo() const { return m_queue.canRedo(); }
 
-    QVariantMap review() const { return m_review; }
+    QVariantMap review() const { return m_reviewController.review(); }
 
     QVariantList updates() const;
     bool updatesChecking() const { return m_updates.checking(); }
@@ -273,10 +276,6 @@ private:
     void resolveDependencies(const QString &root, const QStringList &names, int depth);
     QStringList pendingReviewBases(const QString &context) const;
     QStringList aurBasesFor(const QString &root) const;
-    void showReview(int position);
-    void populateReview(const ReviewData &data);
-    void finishScan();
-    void completeReviewFlow();
     QVariantList trustSignalsForBase(const QString &base) const;
     void onFinished(const QString &kind, bool succeeded);
     int selectedListing() const;
@@ -304,7 +303,7 @@ private:
     QVariantMap m_selected;
     QVariantMap m_counts;
 
-    AurClient m_aurSearch, m_aurInfo, m_aurReview, m_aurScan;
+    AurClient m_aurSearch, m_aurInfo;
     QTimer m_aurDebounce;
     QHash<QString, Package> m_aurSeen; // AUR packages from searches and info, merged into each rebuild
     CachedFile m_aurDump, m_flathubCatalogue;
@@ -324,23 +323,7 @@ private:
     QHash<QString, int> m_resolving; // root package -> requests in flight
 
     Queue m_queue;
-    ReviewStore m_reviews;
-    QHash<QString, QString> m_approved; // pkgbase -> commit reviewed this session
-    QSet<QString> m_skipped; // pkgbases whose update review was skipped for this run
-    QVariantMap m_review;
-    QStringList m_reviewList;
-    QString m_reviewContext;
-    QString m_reviewReturnAction; // "", "plan-queue", "plan-update", "run-queue"
-    bool m_reviewFlagged = false;
-    int m_reviewPosition = 0;
-    ReviewData m_reviewData;
-    AurScanResult m_reviewScan;
-    QSet<QString> m_scanPending;
-    QStringList m_scanOrder;
-    QHash<QString, ReviewData> m_scanResults;
-    QHash<QString, ReviewData> m_scanCache;
-    bool m_scanAfterResolve = false;
-    AiExplainer m_explainer;
+    AurReviewController m_reviewController;
 
     UpdateChecker m_updates;
     QVector<UpdateItem> m_repoUpdates, m_aurUpdates;

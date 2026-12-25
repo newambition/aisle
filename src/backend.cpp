@@ -78,9 +78,6 @@ Backend::Backend(const Options &options, QObject *parent)
       m_flathubCatalogue(QUrl(Flathub::catalogueUrl()),
                          cacheDirectoryFor(options) + "/flathub-appstream-" + Flathub::architecture() + ".xml.gz",
                          24 * 3600),
-      m_reviews(options.stateDirectory.isEmpty()
-                                                         ? QString()
-                                                         : options.stateDirectory + "/aur-reviews.json"),
       m_runner(options.program,
                options.runtimeDirectory.isEmpty() ? System::runtimeDirectory() : options.runtimeDirectory,
                (options.stateDirectory.isEmpty() ? System::stateDirectory() : options.stateDirectory) +
@@ -98,6 +95,26 @@ Backend::Backend(const Options &options, QObject *parent)
     }
     m_model.setCatalog(&m_catalog);
     m_model.queuedState = [this](int li) { return queuedState(li); };
+
+    m_reviewController.setCatalog(&m_catalog);
+    m_reviewController.setStateDirectory(options.stateDirectory);
+    m_reviewController.setDependencyBases(&m_dependencyBases);
+    AurReviewController::Hooks hooks;
+    hooks.pendingReviewBases = [this](const QString &context) { return pendingReviewBases(context); };
+    hooks.aurBasesFor = [this](const QString &root) { return aurBasesFor(root); };
+    hooks.trustSignalsForBase = [this](const QString &base) { return trustSignalsForBase(base); };
+    hooks.runQueue = [this] { runQueue(); };
+    hooks.queueChanged = [this] { queueChangedInternal(); };
+    hooks.updatesChanged = [this] { emit updatesChanged(); };
+    hooks.reopenPlan = [this](const QString &kind) { emit reopenPlan(kind); };
+    hooks.notify = [this](const QString &kind, const QString &message) { emit notify(kind, message); };
+    hooks.chosenPackageIndex = [this] { return chosenPackage(selectedListing()); };
+    hooks.rebuildSelected = [this] { rebuildSelected(); };
+    hooks.readSystem = [this] { return m_options.readSystem; };
+    m_reviewController.setHooks(hooks);
+    connect(&m_reviewController, &AurReviewController::reviewChanged, this, &Backend::reviewChanged);
+    connect(&m_reviewController, &AurReviewController::scanningChanged, this, &Backend::scanningChanged);
+    connect(&m_reviewController, &AurReviewController::reopenPlan, this, &Backend::reopenPlan);
     m_model.hasUpdate = [this](int li) {
         for (const int p : m_catalog.listings()[li].packages) {
             const QString &name = m_catalog.packages()[p].name;
@@ -229,7 +246,7 @@ Backend::Backend(const Options &options, QObject *parent)
                         resolveDependencies(root, next, depth + 1);
                     refilter();
                     emit queueChanged();
-                    if (m_scanAfterResolve) {
+                    if (m_reviewController.scanAfterResolve()) {
                         bool stillResolving = false;
                         for (const Queue::Item &item : m_queue.items())
                             if (m_resolving.value(item.name) > 0)
@@ -237,10 +254,10 @@ Backend::Backend(const Options &options, QObject *parent)
                         if (!error.isEmpty()) {
                             // The dependency graph is incomplete; don't start a scan
                             // (or a run) from partial information.
-                            m_scanAfterResolve = false;
+                            m_reviewController.setScanAfterResolve(false);
                             emit scanningChanged();
                         } else if (!stillResolving) {
-                            m_scanAfterResolve = false;
+                            m_reviewController.setScanAfterResolve(false);
                             emit scanningChanged();
                             scanAndRunQueue();
                         }
@@ -250,19 +267,6 @@ Backend::Backend(const Options &options, QObject *parent)
                 rebuildSelected();
                 m_model.touch();
             });
-    connect(&m_aurReview, &AurClient::reviewFinished, this, [this](const ReviewData &data) {
-        if (!m_review.value("open").toBool() || data.pkgbase != m_review.value("pkgbase").toString())
-            return;
-        populateReview(data);
-    });
-    connect(&m_aurScan, &AurClient::reviewFinished, this, [this](const ReviewData &data) {
-        if (!m_scanPending.remove(data.pkgbase))
-            return;
-        m_scanResults.insert(data.pkgbase, data);
-        if (m_scanPending.isEmpty())
-            finishScan();
-    });
-
     connect(&m_updates, &UpdateChecker::finished, this,
             [this](const QVector<UpdateItem> &repo, const QVector<UpdateItem> &aur, const QStringList &errors,
                    const QVector<Package> &aurInfo) {
@@ -730,8 +734,8 @@ QVariantMap Backend::packageMap(int i) const {
                                       {"lastModified", p.aur.lastModified},
                                       {"firstSubmitted", p.aur.firstSubmitted},
                                       {"signals", AurClient::trustSignals(p.aur, QDateTime::currentSecsSinceEpoch())},
-                                      {"reviewedCommit", m_reviews.baseline(base)},
-                                      {"approved", m_approved.contains(base)},
+                                      {"reviewedCommit", m_reviewController.store().baseline(base)},
+                                      {"approved", m_reviewController.isApproved(base)},
                                       {"dependencyBases", m_dependencyBases.value(p.name)},
                                       {"missingDependencies", m_missingDependencies.value(p.name)},
                                       {"resolving", m_resolving.value(p.name) > 0}});
@@ -844,7 +848,7 @@ bool Backend::installSelectedNow() {
             return false;
     }
     if (m_resolving.value(pkg.name) > 0) {
-        m_scanAfterResolve = true;
+        m_reviewController.setScanAfterResolve(true);
         emit scanningChanged();
         return true;
     }
@@ -906,7 +910,7 @@ QVariantList Backend::queue() const {
             const QStringList bases = aurBasesFor(item.name);
             bool reviewed = true;
             for (const QString &b : bases)
-                reviewed &= m_approved.contains(b);
+                reviewed &= m_reviewController.isApproved(b);
             map.insert("reviewed", reviewed);
         }
         list << map;
@@ -933,11 +937,11 @@ QStringList Backend::pendingReviewBases(const QString &context) const {
         for (const Queue::Item &item : m_queue.items())
             if (item.source == Source::Aur && item.action == Queue::Action::Install)
                 for (const QString &b : aurBasesFor(item.name))
-                    if (!m_approved.contains(b) && !bases.contains(b))
+                    if (!m_reviewController.isApproved(b) && !bases.contains(b))
                         bases << b;
     } else if (context == "update") {
         for (const UpdateItem &u : m_aurUpdates)
-            if (!m_approved.contains(u.pkgbase) && !m_skipped.contains(u.pkgbase) && !bases.contains(u.pkgbase))
+            if (!m_reviewController.isApproved(u.pkgbase) && !m_reviewController.isSkipped(u.pkgbase) && !bases.contains(u.pkgbase))
                 bases << u.pkgbase;
     }
     return bases;
@@ -1016,7 +1020,7 @@ bool Backend::runQueue() {
     for (const Queue::Item &item : m_runningItems)
         if (item.source == Source::Aur && item.action == Queue::Action::Install)
             for (const QString &b : aurBasesFor(item.name))
-                m_runningReviews.insert(b, m_approved.value(b));
+                m_runningReviews.insert(b, m_reviewController.approvedCommit(b));
     verifyAndRun("queue");
     return true;
 }
@@ -1028,30 +1032,11 @@ bool Backend::scanAndRunQueue() {
         if (kind != QLatin1String("review"))
             return false;
     }
-    const QStringList pending = pendingReviewBases("install");
-    if (pending.isEmpty())
-        return runQueue();
-    if (!m_options.readSystem)
-        return false;
-    m_scanOrder = pending;
-    m_scanPending = QSet<QString>(pending.begin(), pending.end());
-    m_scanResults.clear();
-    emit scanningChanged();
-    emit queueChanged();
-    for (const QString &base : pending)
-        m_aurScan.fetchReview(base, {});
-    return true;
+    return m_reviewController.scanAndRunQueue();
 }
 
 bool Backend::canAutoApprove(const AurScanResult &scan, const QVariantList &trustSignals) {
-    if (!scan.isClean() || scan.incomplete)
-        return false;
-    for (const QVariant &s : trustSignals) {
-        const QString kind = s.toMap().value("kind").toString();
-        if (kind == QLatin1String("orphaned") || kind == QLatin1String("low-votes"))
-            return false;
-    }
-    return true;
+    return AurReviewController::canAutoApprove(scan, trustSignals);
 }
 
 QVariantList Backend::trustSignalsForBase(const QString &base) const {
@@ -1062,41 +1047,32 @@ QVariantList Backend::trustSignalsForBase(const QString &base) const {
     return {};
 }
 
-void Backend::finishScan() {
-    const QHash<QString, ReviewData> results = m_scanResults;
-    const QStringList order = m_scanOrder;
-    m_scanResults.clear();
-    m_scanOrder.clear();
-    emit scanningChanged();
-    applyScanResults(results, order);
+void Backend::applyScanResults(const QHash<QString, ReviewData> &results, const QStringList &order) {
+    m_reviewController.applyScanResults(results, order);
 }
 
-void Backend::applyScanResults(const QHash<QString, ReviewData> &results, const QStringList &order) {
-    QStringList flagged;
-    for (const QString &base : order) {
-        const ReviewData data = results.value(base);
-        if (data.error.isEmpty())
-            m_scanCache.insert(base, data);
-        else
-            m_scanCache.remove(base);
-        const AurScanResult scan = AurScanner::scan(data);
-        const QVariantList signalsList = trustSignalsForBase(base);
-        if (data.error.isEmpty() && !data.commit.isEmpty() && canAutoApprove(scan, signalsList))
-            m_approved.insert(base, data.commit);
-        else
-            flagged << base;
-    }
-    queueChangedInternal();
-    emit updatesChanged();
-    if (flagged.isEmpty()) {
-        runQueue();
-        return;
-    }
-    m_reviewContext = "install";
-    m_reviewReturnAction = "run-queue";
-    m_reviewFlagged = true;
-    m_reviewList = flagged;
-    showReview(0);
+void Backend::openReview(const QString &context) {
+    m_reviewController.openReview(context, m_updateRow, updates());
+}
+
+void Backend::approveReview() {
+    m_reviewController.approveReview();
+}
+
+void Backend::skipReview() {
+    m_reviewController.skipReview();
+}
+
+void Backend::closeReview() {
+    m_reviewController.closeReview();
+}
+
+void Backend::explainCurrentReview() {
+    m_reviewController.explainCurrentReview();
+}
+
+void Backend::cancelExplanation() {
+    m_reviewController.cancelExplanation();
 }
 
 QVariantList Backend::updates() const {
@@ -1107,15 +1083,15 @@ QVariantList Backend::updates() const {
         list << QVariantMap{{"name", u.name}, {"source", source}, {"from", u.from}, {"to", u.to}, {"review", "none"}};
     }
     for (const UpdateItem &u : m_aurUpdates) {
-        const QString review = m_approved.contains(u.pkgbase) ? "approved"
-                             : m_skipped.contains(u.pkgbase) ? "skipped" : "needed";
+        const QString review = m_reviewController.isApproved(u.pkgbase) ? "approved"
+                             : m_reviewController.isSkipped(u.pkgbase) ? "skipped" : "needed";
         list << QVariantMap{{"name", u.name},
                             {"source", "aur"},
                             {"from", u.from},
                             {"to", u.to},
                             {"pkgbase", u.pkgbase},
                             {"review", review},
-                            {"hasBaseline", !m_reviews.baseline(u.pkgbase).isEmpty()}};
+                            {"hasBaseline", !m_reviewController.store().baseline(u.pkgbase).isEmpty()}};
     }
     return list;
 }
@@ -1149,8 +1125,8 @@ QVariantMap Backend::updatePlan() const {
     notes << QVariantMap{{"kind", "snapshot"}};
     if (!m_aurUpdates.isEmpty())
         notes << QVariantMap{{"kind", "aur-rebuild"}, {"detail", m_aurUpdates.size()}};
-    if (!m_skipped.isEmpty())
-        notes << QVariantMap{{"kind", "skipped"}, {"detail", QStringList(m_skipped.values()).join(", ")}};
+    if (!m_reviewController.skipped().isEmpty())
+        notes << QVariantMap{{"kind", "skipped"}, {"detail", QStringList(m_reviewController.skipped().values()).join(", ")}};
     const QVariantList steps{QVariantMap{{"kind", "update"}, {"command", "omarchy update"}, {"requiresSudo", true},
                                          {"packages", QStringList()}}};
     return {{"steps", steps}, {"blockers", blockers}, {"notes", notes}, {"expectsPassword", true},
@@ -1162,11 +1138,10 @@ bool Backend::runUpdate() {
         return false;
     m_runningItems.clear();
     m_runningReviews.clear();
-    m_scanCache.clear();
+    m_reviewController.clearScanCache();
     verifyAndRun("update");
     return true;
 }
-
 void Backend::verifyAndRun(const QString &kind) {
     const bool resuming = m_pendingRun == kind;
     if (!resuming) {
@@ -1198,8 +1173,8 @@ void Backend::verifyAndRun(const QString &kind) {
             return;
         }
         for (const UpdateItem &u : m_aurUpdates)
-            if (m_approved.contains(u.pkgbase))
-                expected.insert(u.pkgbase, m_approved.value(u.pkgbase));
+            if (m_reviewController.isApproved(u.pkgbase))
+                expected.insert(u.pkgbase, m_reviewController.approvedCommit(u.pkgbase));
         m_runningReviews = expected;
     } else {
         expected = m_runningReviews;
@@ -1259,7 +1234,7 @@ void Backend::checkHeads(const QHash<QString, QString> &expected) {
                 return;
             if (!m_headChanged.isEmpty()) {
                 for (const QString &b : m_headChanged)
-                    m_approved.remove(b);
+                    m_reviewController.clearApproved(b);
                 emit queueChanged();
                 emit updatesChanged();
                 rebuildSelected();
@@ -1288,7 +1263,7 @@ void Backend::abortRun(const QString &message) {
     m_pendingRun.clear();
     m_runningItems.clear();
     m_runningReviews.clear();
-    m_scanCache.clear();
+    m_reviewController.clearScanCache();
     emit verifyingChanged();
     emit queueChanged();
     emit notify("failed", message);
@@ -1310,19 +1285,18 @@ void Backend::onFinished(const QString &kind, bool succeeded) {
             }
             if (s.kind == "install-aur")
                 for (auto it = m_runningReviews.cbegin(); it != m_runningReviews.cend(); ++it)
-                    m_reviews.record(it.key(), it.value(), version());
+                    m_reviewController.store().record(it.key(), it.value(), version());
         }
         m_queue.forget(done);
     } else if (kind == "update" && succeeded) {
         for (auto it = m_runningReviews.cbegin(); it != m_runningReviews.cend(); ++it)
-            m_reviews.record(it.key(), it.value(), version());
-        m_skipped.clear();
-        for (auto it = m_runningReviews.cbegin(); it != m_runningReviews.cend(); ++it)
-            m_approved.remove(it.key());
+            m_reviewController.store().record(it.key(), it.value(), version());
+        m_reviewController.clearSkipped();
+        m_reviewController.removeApprovals(m_runningReviews);
     }
     m_runningItems.clear();
     m_runningReviews.clear();
-    m_scanCache.clear();
+    m_reviewController.clearScanCache();
 
     QString outcome = succeeded ? "done" : "failed";
     for (const Step &s : steps) {
@@ -1346,167 +1320,3 @@ void Backend::onFinished(const QString &kind, bool succeeded) {
         QTimer::singleShot(1500, this, &Backend::checkUpdates);
 }
 
-void Backend::openReview(const QString &context) {
-    QString normalized = context;
-    QString returnAction;
-    if (context == "install-plan") {
-        normalized = "install";
-        returnAction = "plan-queue";
-    } else if (context == "update-plan") {
-        normalized = "update";
-        returnAction = "plan-update";
-    }
-    QStringList list;
-    if (normalized == "selected") {
-        const int p = chosenPackage(selectedListing());
-        if (p < 0 || m_catalog.packages()[p].source != Source::Aur || !m_catalog.packages()[p].aur.known)
-            return;
-        const Package &pkg = m_catalog.packages()[p];
-        list << (pkg.pkgbase.isEmpty() ? pkg.name : pkg.pkgbase);
-    } else if (normalized == "update-one") {
-        const QVariantList all = updates();
-        if (m_updateRow < 0 || m_updateRow >= all.size())
-            return;
-        const QVariantMap u = all[m_updateRow].toMap();
-        if (u.value("source").toString() != "aur")
-            return;
-        list << u.value("pkgbase").toString();
-    } else {
-        list = pendingReviewBases(normalized);
-    }
-    if (list.isEmpty()) {
-        emit notify("info", normalized == "update" ? "nothing-to-review-update" : "nothing-to-review");
-        return;
-    }
-    m_reviewContext = normalized == "update-one" ? "update" : normalized;
-    m_reviewReturnAction = returnAction;
-    m_reviewFlagged = false;
-    m_reviewList = list;
-    showReview(0);
-}
-
-void Backend::showReview(int position) {
-    m_explainer.clear();
-    m_reviewPosition = position;
-    const QString base = m_reviewList.value(position);
-    // A package Aisle hasn't seen installed gets the full files; an update
-    // gets the diff since the last commit the user reviewed.
-    bool installed = false;
-    QStringList names;
-    QVariantList signalList;
-    QString dependencyOf;
-    for (const Package &p : m_catalog.packages()) {
-        if (p.source != Source::Aur || (p.pkgbase.isEmpty() ? p.name : p.pkgbase) != base)
-            continue;
-        names << p.name;
-        installed |= p.installed;
-        if (signalList.isEmpty())
-            signalList = AurClient::trustSignals(p.aur, QDateTime::currentSecsSinceEpoch());
-    }
-    for (auto it = m_dependencyBases.cbegin(); it != m_dependencyBases.cend(); ++it)
-        if (it.value().contains(base))
-            dependencyOf = it.key();
-    const QString baseline = installed ? m_reviews.baseline(base) : QString();
-    m_review = QVariantMap{{"open", true},
-                           {"loading", true},
-                           {"context", m_reviewContext},
-                           {"flaggedMode", m_reviewFlagged},
-                           {"returnAction", m_reviewReturnAction},
-                           {"position", position},
-                           {"total", m_reviewList.size()},
-                           {"pkgbase", base},
-                           {"packages", names},
-                           {"signals", signalList},
-                           {"dependencyOf", dependencyOf},
-                           {"installed", installed},
-                           {"files", QVariantList()},
-                           {"diff", QString()},
-                           {"scan", QVariantMap()},
-                           {"error", QString()}};
-    if (baseline.isEmpty() && m_scanCache.contains(base)) {
-        populateReview(m_scanCache.value(base));
-        return;
-    }
-    emit reviewChanged();
-    m_aurReview.fetchReview(base, baseline);
-}
-
-void Backend::populateReview(const ReviewData &data) {
-    m_reviewData = data;
-    m_reviewScan = AurScanner::scan(data);
-    QVariantList files;
-    for (const ReviewFile &f : data.files)
-        files << QVariantMap{{"path", f.path}, {"text", f.text}, {"binary", f.binary}, {"loadFailed", f.loadFailed}};
-    m_review.insert("loading", false);
-    m_review.insert("error", data.error);
-    m_review.insert("commit", data.commit);
-    m_review.insert("baseline", data.baseline);
-    m_review.insert("diffMode", data.diffMode);
-    m_review.insert("baselineMissing", data.baselineMissing);
-    m_review.insert("diff", data.diff);
-    m_review.insert("files", files);
-    m_review.insert("scan", m_reviewScan.toVariantMap());
-    m_review.insert("flaggedMode", m_reviewFlagged);
-    m_review.insert("returnAction", m_reviewReturnAction);
-    emit reviewChanged();
-}
-
-void Backend::completeReviewFlow() {
-    const QString action = m_reviewReturnAction;
-    m_reviewReturnAction.clear();
-    m_reviewFlagged = false;
-    closeReview();
-    if (action == QLatin1String("run-queue")) {
-        if (pendingReviewBases("install").isEmpty())
-            runQueue();
-    } else if (action == QLatin1String("plan-queue")) {
-        emit reopenPlan("queue");
-    } else if (action == QLatin1String("plan-update")) {
-        emit reopenPlan("update");
-    }
-}
-
-void Backend::approveReview() {
-    if (!m_review.value("open").toBool() || m_review.value("loading").toBool() ||
-        !m_review.value("error").toString().isEmpty())
-        return;
-    m_approved.insert(m_review.value("pkgbase").toString(), m_review.value("commit").toString());
-    m_skipped.remove(m_review.value("pkgbase").toString());
-    if (m_reviewPosition + 1 < m_reviewList.size())
-        showReview(m_reviewPosition + 1);
-    else
-        completeReviewFlow();
-    queueChangedInternal();
-    emit updatesChanged();
-}
-
-void Backend::skipReview() {
-    if (!m_review.value("open").toBool() || m_reviewContext != "update")
-        return;
-    m_skipped.insert(m_review.value("pkgbase").toString());
-    if (m_reviewPosition + 1 < m_reviewList.size())
-        showReview(m_reviewPosition + 1);
-    else
-        completeReviewFlow();
-    emit updatesChanged();
-}
-
-void Backend::closeReview() {
-    m_explainer.clear();
-    m_review = QVariantMap{{"open", false}};
-    m_reviewList.clear();
-    m_reviewReturnAction.clear();
-    m_reviewFlagged = false;
-    emit reviewChanged();
-}
-
-void Backend::explainCurrentReview() {
-    if (!m_review.value("open").toBool() || m_review.value("loading").toBool() ||
-        !m_review.value("error").toString().isEmpty())
-        return;
-    m_explainer.explain(m_reviewData, m_reviewScan);
-}
-
-void Backend::cancelExplanation() {
-    m_explainer.cancel();
-}
