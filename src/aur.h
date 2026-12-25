@@ -11,6 +11,9 @@
 
 struct ReviewFile {
     QString path, text;
+    bool binary = false;
+    bool loadFailed = false;
+    qint64 byteSize = 0;
 };
 
 // What the AUR review shows for one package base: the build files at the
@@ -60,4 +63,6 @@ private:
     QString m_base;
     QNetworkAccessManager m_network;
     QPointer<QNetworkReply> m_search;
+
+    friend class AisleTests;
 };

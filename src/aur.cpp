@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QXmlStreamReader>
+#include <functional>
 #include <memory>
 #include <QDir>
 #include <QFileInfo>
@@ -283,30 +284,67 @@ void AurClient::fetchReview(const QString &pkgbase, const QString &baseline) {
 }
 
 void AurClient::fetchFiles(ReviewData review, QStringList paths) {
-    if (paths.isEmpty()) {
+    // Drop anything that isn't a plain relative path: cgit is addressed with
+    // the path verbatim, so a traversal segment could escape the repo tree.
+    QStringList valid;
+    for (const QString &p : paths) {
+        if (p.isEmpty() || p.startsWith('/') || p.contains('\\'))
+            continue;
+        const QStringList segments = p.split('/', Qt::SkipEmptyParts);
+        if (segments.contains(QStringLiteral("..")))
+            continue;
+        valid << p;
+    }
+    if (valid.isEmpty()) {
         emit reviewFinished(review);
         return;
     }
-    const QString path = paths.takeFirst();
     const QString h = QString::fromUtf8(QUrl::toPercentEncoding(review.pkgbase));
-    QNetworkReply *reply = get("/cgit/aur.git/plain/" + QString::fromUtf8(QUrl::toPercentEncoding(path, "/")) + "?h=" + h +
-                               "&id=" + review.commit);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, review, paths, path]() mutable {
-        reply->deleteLater();
-        ReviewFile file;
-        file.path = path;
-        if (reply->error() != QNetworkReply::NoError) {
-            file.text = tr("Couldn't load this file: %1").arg(reply->errorString());
-        } else {
-            const QByteArray body = reply->readAll();
-            if (body.contains('\0'))
-                file.text = tr("A binary file (%1 bytes). Aisle doesn't show it here.").arg(body.size());
-            else if (body.size() > MaxFileBytes)
-                file.text = QString::fromUtf8(body.left(MaxFileBytes)) + "\n…";
-            else
-                file.text = QString::fromUtf8(body);
+    const int total = int(valid.size());
+    auto files = std::make_shared<QVector<ReviewFile>>(total);
+    auto remaining = std::make_shared<int>(total);
+    auto state = std::make_shared<ReviewData>(review);
+    auto nextIndex = std::make_shared<int>(0);
+    constexpr int MaxConcurrent = 8;
+    auto active = std::make_shared<int>(0);
+    auto launch = std::make_shared<std::function<void()>>();
+    *launch = [this, h, review, valid, files, remaining, state, nextIndex, active, total, launch]() {
+        while (*active < MaxConcurrent && *nextIndex < total) {
+            const int i = *nextIndex;
+            ++*nextIndex;
+            ++*active;
+            const QString path = valid[i];
+            QNetworkReply *reply = get("/cgit/aur.git/plain/" + QString::fromUtf8(QUrl::toPercentEncoding(path, "/")) +
+                                       "?h=" + h + "&id=" + review.commit);
+            connect(reply, &QNetworkReply::finished, this, [this, reply, files, remaining, state, active, launch, i, path]() {
+                reply->deleteLater();
+                ReviewFile file;
+                file.path = path;
+                if (reply->error() != QNetworkReply::NoError) {
+                    file.loadFailed = true;
+                    file.text = tr("Couldn't load this file: %1").arg(reply->errorString());
+                } else {
+                    const QByteArray body = reply->readAll();
+                    file.byteSize = body.size();
+                    if (body.contains('\0')) {
+                        file.binary = true;
+                        file.text = tr("A binary file (%1 bytes). Aisle doesn't show it here.").arg(body.size());
+                    } else if (body.size() > MaxFileBytes) {
+                        file.text = QString::fromUtf8(body.left(MaxFileBytes)) + "\n…";
+                    } else {
+                        file.text = QString::fromUtf8(body);
+                    }
+                }
+                (*files)[i] = file;
+                --*active;
+                if (--*remaining == 0) {
+                    state->files = *files;
+                    emit reviewFinished(*state);
+                } else {
+                    (*launch)();
+                }
+            });
         }
-        review.files << file;
-        fetchFiles(review, paths);
-    });
+    };
+    (*launch)();
 }
