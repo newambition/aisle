@@ -9,8 +9,10 @@
 #include <QVariantList>
 #include <QVariantMap>
 
+#include "aiexplainer.h"
 #include "appstreamdata.h"
 #include "aur.h"
+#include "aurscanner.h"
 #include "cachedfile.h"
 #include "catalog.h"
 #include "listingmodel.h"
@@ -42,6 +44,7 @@ struct AurIndex {
 // keys; everything that reads the system, talks to the AUR or can fail is
 // here.
 class Backend : public QObject {
+    friend class AisleTests;
     Q_OBJECT
     Q_PROPERTY(QString version READ version CONSTANT)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
@@ -70,6 +73,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool aurListLoading READ aurListLoading NOTIFY aurStateChanged)
     Q_PROPERTY(int aurListSize READ aurListSize NOTIFY aurStateChanged)
     Q_PROPERTY(bool verifying READ verifying NOTIFY verifyingChanged)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
+    Q_PROPERTY(AiExplainer *explainer READ explainer CONSTANT)
     Q_PROPERTY(QString aurError READ aurError NOTIFY aurStateChanged)
     Q_PROPERTY(int currentRow READ currentRow WRITE setCurrentRow NOTIFY selectedChanged)
     Q_PROPERTY(QVariantMap selected READ selected NOTIFY selectedChanged)
@@ -140,6 +145,8 @@ public:
     // Checking the AUR for changes made since the user's review, right
     // before a run.
     bool verifying() const { return !m_pendingRun.isEmpty(); }
+    bool scanning() const { return !m_scanPending.isEmpty() || m_scanAfterResolve; }
+    AiExplainer *explainer() { return &m_explainer; }
     // Tests (and the loader) hand the index over here.
     void setAurIndex(const QVector<Package> &packages, const QVector<AppData> &flathub);
     QString aurError() const { return m_aurError; }
@@ -177,6 +184,10 @@ public:
     Q_INVOKABLE bool clearFilters();
 
     Q_INVOKABLE bool toggleSelected();
+    // Single-click install for AUR packages: queues (if needed), runs the
+    // local static scanner, installs straight away when clean, or opens the
+    // flagged warning view when findings or risky trust signals appear.
+    Q_INVOKABLE bool installSelectedNow();
     Q_INVOKABLE void cycleSource(int delta = 1);
     Q_INVOKABLE void choosePackage(int index);
     Q_INVOKABLE void selectListing(const QString &id);
@@ -190,6 +201,7 @@ public:
     // user first.
     Q_INVOKABLE QVariantMap queuePlan() const;
     Q_INVOKABLE bool runQueue();
+    Q_INVOKABLE bool scanAndRunQueue();
 
     // The AUR review: install context covers queued AUR packages and the AUR
     // dependencies yay would build with them; update context covers pending
@@ -198,6 +210,15 @@ public:
     Q_INVOKABLE void approveReview();
     Q_INVOKABLE void skipReview();
     Q_INVOKABLE void closeReview();
+    Q_INVOKABLE void explainCurrentReview();
+    Q_INVOKABLE void cancelExplanation();
+
+    // Pure policy helper (exported for unit tests): whether a base's static
+    // scan and trust signals allow silent single-click approval.
+    static bool canAutoApprove(const AurScanResult &scan, const QVariantList &trustSignals);
+    // Test helper: feeds pre-fetched scan results through the exact same
+    // approval / warning-overlay decision path as live cgit fetches.
+    void applyScanResults(const QHash<QString, ReviewData> &results, const QStringList &order);
 
     Q_INVOKABLE void checkUpdates();
     Q_INVOKABLE QVariantMap updatePlan() const;
@@ -215,6 +236,8 @@ signals:
     void categoryChanged();
     void aurEnabledChanged();
     void verifyingChanged();
+    void scanningChanged();
+    void reopenPlan(const QString &kind);
     void filtersChanged();
     void countsChanged();
     void aurStateChanged();
@@ -250,6 +273,10 @@ private:
     QStringList pendingReviewBases(const QString &context) const;
     QStringList aurBasesFor(const QString &root) const;
     void showReview(int position);
+    void populateReview(const ReviewData &data);
+    void finishScan();
+    void completeReviewFlow();
+    QVariantList trustSignalsForBase(const QString &base) const;
     void onFinished(const QString &kind, bool succeeded);
     int selectedListing() const;
     int chosenPackage(int listingIndex) const;
@@ -275,7 +302,7 @@ private:
     QVariantMap m_selected;
     QVariantMap m_counts;
 
-    AurClient m_aurSearch, m_aurInfo, m_aurReview;
+    AurClient m_aurSearch, m_aurInfo, m_aurReview, m_aurScan;
     QTimer m_aurDebounce;
     QHash<QString, Package> m_aurSeen; // AUR packages from searches and info, merged into each rebuild
     CachedFile m_aurDump, m_flathubCatalogue;
@@ -301,8 +328,17 @@ private:
     QVariantMap m_review;
     QStringList m_reviewList;
     QString m_reviewContext;
+    QString m_reviewReturnAction; // "", "plan-queue", "plan-update", "run-queue"
+    bool m_reviewFlagged = false;
     int m_reviewPosition = 0;
     ReviewData m_reviewData;
+    AurScanResult m_reviewScan;
+    QSet<QString> m_scanPending;
+    QStringList m_scanOrder;
+    QHash<QString, ReviewData> m_scanResults;
+    QHash<QString, ReviewData> m_scanCache;
+    bool m_scanAfterResolve = false;
+    AiExplainer m_explainer;
 
     UpdateChecker m_updates;
     QVector<UpdateItem> m_repoUpdates, m_aurUpdates;

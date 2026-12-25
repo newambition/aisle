@@ -40,10 +40,14 @@ QVariant ListingModel::data(const QModelIndex &index, int role) const {
 
 void ListingModel::setFilter(const Filter &filter) {
     m_filter = filter;
+    m_factsCache.clear();
     refresh();
 }
 
 ListingModel::Facts ListingModel::facts(int li) const {
+    const auto cached = m_factsCache.constFind(li);
+    if (cached != m_factsCache.constEnd())
+        return *cached;
     Facts f;
     for (const int p : m_catalog->listings()[li].packages) {
         const Package &pkg = m_catalog->packages()[p];
@@ -58,6 +62,7 @@ ListingModel::Facts ListingModel::facts(int li) const {
         f.installed |= pkg.installed;
         f.explicitInstalled |= pkg.installed && pkg.explicitInstall;
     }
+    m_factsCache.insert(li, f);
     return f;
 }
 
@@ -129,6 +134,7 @@ QHash<QString, int> ListingModel::categoryCounts() const {
 }
 
 void ListingModel::refresh() {
+    m_factsCache.clear();
     beginResetModel();
     m_rows.clear();
     m_total = 0;

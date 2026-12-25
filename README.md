@@ -40,10 +40,16 @@ pulls in what it needs and puts Aisle in the app launcher (`Super + Space`).
   release); a search still finds everything. AUR apps that are also on
   Flathub borrow Flathub's icon, screenshots and description, labelled as
   such. An AUR package shows its trust signals (maintainer, votes, last
-  update, and out-of-date, orphaned, stale or few-votes flags). Before
-  anything builds, you read its PKGBUILD and the rest of its build files, or
-  what changed since you last reviewed them. AUR packages it depends on are
-  reviewed too.
+  update, and out-of-date, orphaned, stale or few-votes flags). Clicking
+  **Install** scans the package's build files (and any AUR dependencies)
+  locally with a deterministic static scanner; if no red flags or risky
+  trust signals (orphaned or few votes) are found, it proceeds straight to
+  installing after verifying the commit hash with `git ls-remote`. If
+  warnings or high-risk patterns appear, Aisle opens the warning view with
+  the flagged lines highlighted, optional manual file reading, and an
+  opt-in read-only **Explain with AI** action (using `claude` or `pi` in
+  strictly tool-less mode — never permission-bypassing coding agents).
+  Manual review remains available at any time with **R**.
 - **Updates** always go through `omarchy update`, which takes a snapshot
   first. AUR updates with unreviewed changes hold it back until you review
   them or skip the review for that update.
@@ -105,7 +111,7 @@ arguments to the window that's already open.
 | Action | Command Aisle runs in the shelf |
 |---|---|
 | Install from the repos or the Omarchy repo | `omarchy-pkg-add-curated`, where Omarchy has it, otherwise `omarchy-pkg-add` |
-| Install from the AUR | `omarchy-pkg-aur-add`, after the AUR review |
+| Install from the AUR | `omarchy-pkg-aur-add`, after local static scan or review |
 | Remove anything | `omarchy-pkg-drop` |
 | Update everything | `omarchy update` (no `-y`, so Omarchy's own prompts appear) |
 

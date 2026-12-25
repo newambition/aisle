@@ -21,7 +21,7 @@ public:
 
     explicit ListingModel(QObject *parent = nullptr) : QAbstractListModel(parent) {}
 
-    void setCatalog(const Catalog *catalog) { m_catalog = catalog; }
+    void setCatalog(const Catalog *catalog) { m_catalog = catalog; m_factsCache.clear(); }
     // "install", "remove" or "" for a listing; whether it has an update.
     std::function<QString(int)> queuedState;
     std::function<bool(int)> hasUpdate;
@@ -87,6 +87,7 @@ private:
     bool matches(int listingIndex) const;
 
     const Catalog *m_catalog = nullptr;
+    mutable QHash<int, Facts> m_factsCache;
     Filter m_filter;
     QVector<int> m_rows;
     int m_total = 0, m_installed = 0, m_hiddenPackages = 0;

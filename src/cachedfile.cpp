@@ -55,8 +55,14 @@ bool CachedFile::refresh(bool force) {
             emit finished(false, error);
         };
         if (status == 304) {
-            // Unchanged: the copy counts as checked now.
-            QFile(m_path).setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
+            // Unchanged: the copy counts as checked now. Touch the file so
+            // `fresh()` keeps working; fall back to rewriting nothing if the
+            // touch fails (the server already confirmed it's unchanged).
+            QFile touched(m_path);
+            const bool opened = touched.open(QIODevice::ReadWrite);
+            const bool ok = opened && touched.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
+            touched.close();
+            Q_UNUSED(ok);
             m_failures = 0;
             emit finished(false, {});
             return;

@@ -169,6 +169,33 @@ ApplicationWindow {
         }
         return b.kind
     }
+    function findingText(f) {
+        switch (f.rule) {
+        case "pipe-to-shell": return qsTr("Downloads and runs a script directly in a shell")
+        case "reverse-shell": return qsTr("Opens a network shell or redirects commands over a socket")
+        case "encoded-exec": return qsTr("Decodes obfuscated data and executes it")
+        case "base64-decode": return qsTr("Decodes base64 or hex data during build")
+        case "eval-obfuscation": return qsTr("Runs dynamically built code combined with network or encoded data")
+        case "eval-dynamic": return qsTr("Uses eval to execute dynamically constructed shell commands")
+        case "sensitive-path": return qsTr("References sensitive credentials, keys or browser data")
+        case "sudo-in-pkgbuild": return qsTr("Invokes sudo/doas/pkexec inside a PKGBUILD")
+        case "raw-ip-url": return qsTr("Downloads from a raw IP address instead of a domain")
+        case "untrusted-host": return qsTr("Downloads from a pastebin or URL shortener")
+        case "dangerous-rm": return qsTr("Deletes broad system or home directories")
+        case "chmod-suid": return qsTr("Sets SUID/SGID, world-writable permissions or Linux capabilities")
+        case "persistence": return qsTr("Modifies startup files, cron or system services outside the package")
+        case "install-script": return qsTr("Includes an install hook that runs as root on install or upgrade")
+        case "install-script-command": return qsTr("Install hook runs network, account or service commands as root")
+        case "network-in-build": return qsTr("Makes network requests inside build functions instead of source=")
+        case "skip-checksum": return qsTr("Skips checksum verification for a source entry")
+        case "missing-checksum": return qsTr("Remote sources without any checksum array")
+        case "insecure-http": return qsTr("Uses unencrypted HTTP for a source URL")
+        case "binary-in-repo": return qsTr("Contains a binary file directly in the AUR repo (%1 bytes)").arg(f.detail)
+        case "srcinfo-mismatch": return qsTr("PKGBUILD and .SRCINFO disagree (%1)").arg(f.detail)
+        case "fetch-incomplete": return qsTr("Couldn't fetch all build files to scan")
+        }
+        return f.rule
+    }
     function noteText(n) {
         switch (n.kind) {
         case "no-snapshot": return qsTr("Installs and removals aren't snapshotted. To undo an install, remove the app.")
@@ -182,6 +209,7 @@ ApplicationWindow {
 
     Connections {
         target: backend
+        function onReopenPlan(kind) { win.openPlan(kind) }
         function onNotify(kind, message) {
             let text = message
             if (message === "queue")

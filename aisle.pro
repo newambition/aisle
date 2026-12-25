@@ -9,8 +9,10 @@ INCLUDEPATH += /usr/include/AppStreamQt
 LIBS += -lAppStreamQt -lz
 
 HEADERS += \
+    src/aiexplainer.h \
     src/appstreamdata.h \
     src/aur.h \
+    src/aurscanner.h \
     src/backend.h \
     src/cachedfile.h \
     src/flathub.h \
@@ -32,8 +34,10 @@ HEADERS += \
 
 SOURCES += \
     src/main.cpp \
+    src/aiexplainer.cpp \
     src/appstreamdata.cpp \
     src/aur.cpp \
+    src/aurscanner.cpp \
     src/backend.cpp \
     src/cachedfile.cpp \
     src/flathub.cpp \

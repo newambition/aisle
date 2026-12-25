@@ -51,12 +51,13 @@ A package attaches to an existing listing (a `-bin`/`-git` sibling or the same A
 
 The runner emits `stepLaunch`. QML (`ShelfPanel.qml`) creates a `QMLTermWidget` per step, loaded via `Loader` so a missing `qmltermwidget` is reported, not fatal. The **status file** in `$XDG_RUNTIME_DIR/aisle/` is the source of truth: `qmltermwidget` gives no exit code, and sometimes no `finished()`. A process-liveness poll turns a dead step with no status file into "ended-unexpectedly".
 
-**AUR review.** `openReview()` fetches the build files and, when a baseline exists, the rawdiff since the last reviewed commit, from cgit. Approval is held in memory (`m_approved`). It's written to `~/.local/state/aisle/aur-reviews.json` only after the step it covered succeeds.
+**AUR review & static scan.** `AurClient::fetchFiles()` fetches all build files from cgit in parallel (preserving order) and sets structured `binary`, `loadFailed`, and `byteSize` flags on `ReviewFile`. `AurScanner::scan()` (`aurscanner.cpp`) runs deterministic static checks on the full files (not just diffs), returning finding rule IDs that QML translates. Clicking **Install** on an AUR package calls `installSelectedNow()` → `scanAndRunQueue()`: clean, complete scans on maintained packages (not `orphaned` or `low-votes`) auto-approve in memory and run after `git ls-remote`; flagged or incomplete scans open `ReviewOverlay` directly on the flagged bases with `returnAction = "run-queue"`. Opening review from `PlanSheet` (`install-plan` / `update-plan`) emits `reopenPlan()` when done instead of dropping back to browse. Approval is held in memory (`m_approved`) and written to `~/.local/state/aisle/aur-reviews.json` only after the step it covered succeeds. `AiExplainer` (`aiexplainer.cpp`) is strictly opt-in and only invokes tool-less `claude` or `pi` in an empty temp dir — never `omarchy-agent` or permission-bypassing harnesses.
 
 ## Invariants to keep
 
 - Never run `pacman -Sy` or drive pacman/yay directly; never create snapshots. If sync DB versions are newer than installed (`databaseAhead()`), installs are blocked.
-- Plans (`queuePlan()` / `updatePlan()`) return blocker and note *kinds*; QML turns them into text. Keep that split so strings stay translatable.
+- Plans (`queuePlan()` / `updatePlan()`) return blocker/note *kinds* and `AurScanner` returns finding *rule* IDs; QML turns both into text. Keep that split so strings stay translatable.
+- `runQueue()` still requires `m_approved` for every AUR base. `AurScanner` must fail closed on missing `PKGBUILD` or failed file loads, and UI text must never present zero findings (or an AI explanation) as a "safe" or "verified" guarantee. `AiExplainer` output is always rendered as `Text.PlainText`.
 - Single-key shortcuts are disabled while typing (`win.typing` covers the search box and the shelf terminal), so a password can't trigger them. New `Shortcut`s need `enabled: win.keysFree`.
 - Every visible string is `qsTr`/`tr`. `src/i18n/da.json` and `de.json` cover every string; `en.json` holds only plural forms (`%n`/`%Ln` strings). Add translations whenever strings change; `shippedCatalogsAreValid` checks validity, not completeness.
 

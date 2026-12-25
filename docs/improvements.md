@@ -12,10 +12,10 @@ Checklist of improvements proposed for Aisle. Items are grouped by risk. Tick as
 
 ## Medium risk
 
-- [ ] Recover from `m_scanAfterResolve` when dependency resolution errors out.
-- [ ] Make `CachedFile` 304 handling check `setFileTime()` result.
+- [x] Recover from `m_scanAfterResolve` when dependency resolution errors out.
+- [x] Make `CachedFile` 304 handling check `setFileTime()` result.
 - [ ] Move `Catalog::build()` off the GUI thread.
-- [ ] Cache `Facts` in `ListingModel::refresh()`.
+- [x] Cache `Facts` in `ListingModel::refresh()`.
 
 ## Larger refactors
 
@@ -27,5 +27,5 @@ Checklist of improvements proposed for Aisle. Items are grouped by risk. Tick as
 ## Tests to add
 
 - [x] Tests for `fetchFiles` concurrency cap and path validation.
-- [ ] Tests for scan cache invalidation on fetch error.
-- [ ] Tests for `CachedFile` 304 robustness.
+- [x] Tests for scan cache invalidation on fetch error.
+- [x] Tests for `CachedFile` 304 robustness.

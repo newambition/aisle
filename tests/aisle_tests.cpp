@@ -11,6 +11,7 @@
 #include "aiexplainer.h"
 #include "appstreamdata.h"
 #include "aur.h"
+#include "cachedfile.h"
 #include "aurscanner.h"
 #include "backend.h"
 #include "catalog.h"
@@ -1295,6 +1296,94 @@ private slots:
         QCOMPARE(server.requestedPaths.size(), 20);
         for (int i = 0; i < 20; ++i)
             QCOMPARE(result.files[i].path, QStringLiteral("file%1.txt").arg(i));
+    }
+
+    void scanCacheDropsFailedFetch() {
+        Backend backend(Backend::Options{});
+        backend.m_scanCache.insert(QStringLiteral("pkgbase"), ReviewData{});
+
+        ReviewData failed;
+        failed.pkgbase = QStringLiteral("pkgbase");
+        failed.error = QStringLiteral("boom");
+        QHash<QString, ReviewData> results;
+        results.insert(failed.pkgbase, failed);
+
+        backend.applyScanResults(results, QStringList{QStringLiteral("pkgbase")});
+
+        QVERIFY(!backend.m_scanCache.contains(QStringLiteral("pkgbase")));
+        QVERIFY(!backend.m_approved.contains(QStringLiteral("pkgbase")));
+    }
+
+    void cachedFile304KeepsFreshCopy() {
+        struct NotModifiedServer {
+            QTcpServer server;
+            int requests = 0;
+            explicit NotModifiedServer() {
+                QObject::connect(&server, &QTcpServer::newConnection, &server, [this]() {
+                    while (server.hasPendingConnections()) {
+                        QTcpSocket *socket = server.nextPendingConnection();
+                        auto buffer = std::make_shared<QByteArray>();
+                        QObject::connect(socket, &QTcpSocket::readyRead, &server, [this, socket, buffer]() {
+                            buffer->append(socket->readAll());
+                            if (!buffer->contains("\r\n\r\n"))
+                                return;
+                            ++requests;
+                            const QByteArray body = "hello";
+                            QByteArray response;
+                            if (requests == 1) {
+                                response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nETag: \"v1\"\r\nContent-Length: " +
+                                           QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+                            } else {
+                                response = "HTTP/1.1 304 Not Modified\r\nETag: \"v1\"\r\nConnection: close\r\n\r\n";
+                            }
+                            if (socket->state() == QAbstractSocket::ConnectedState) {
+                                socket->write(response);
+                                socket->flush();
+                                socket->disconnectFromHost();
+                            }
+                        });
+                        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+                    }
+                });
+                server.listen(QHostAddress::LocalHost, 0);
+            }
+            QString baseUrl() const { return QString("http://127.0.0.1:%1").arg(server.serverPort()); }
+        };
+
+        NotModifiedServer server;
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString path = dir.path() + QStringLiteral("/data.txt");
+        CachedFile cache(QUrl(server.baseUrl() + QStringLiteral("/data.txt")), path, 3600);
+
+        QSignalSpy spy(&cache, &CachedFile::finished);
+        QVERIFY(cache.refresh(true));
+        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 5000);
+        QCOMPARE(spy.at(0).at(0).toBool(), true);
+        QCOMPARE(spy.at(0).at(1).toString(), QString());
+        QVERIFY(QFileInfo::exists(path));
+
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QCOMPARE(f.readAll(), QByteArray("hello"));
+        f.close();
+
+        QFile touched(path);
+        QVERIFY(touched.open(QIODevice::ReadWrite));
+        QVERIFY(touched.setFileTime(QDateTime::currentDateTime().addSecs(-7200), QFileDevice::FileModificationTime));
+        touched.close();
+        QVERIFY(!cache.fresh());
+
+        QVERIFY(cache.refresh(false));
+        QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 2, 5000);
+        QCOMPARE(spy.at(1).at(0).toBool(), false);
+        QCOMPARE(spy.at(1).at(1).toString(), QString());
+        QCOMPARE(server.requests, 2);
+        QVERIFY(cache.fresh());
+
+        QFile f2(path);
+        QVERIFY(f2.open(QIODevice::ReadOnly));
+        QCOMPARE(f2.readAll(), QByteArray("hello"));
     }
 
     void shippedCatalogsAreValid() {

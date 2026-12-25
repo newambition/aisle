@@ -14,6 +14,8 @@ Rectangle {
     property var plan: ({})
     readonly property var blockers: plan.blockers || []
     readonly property bool hasReviewBlocker: blockers.some(b => b.kind === "review")
+    readonly property bool onlyReviewBlocker: blockers.length > 0 && blockers.every(b => b.kind === "review")
+    readonly property bool canScanAndRun: kind === "queue" && onlyReviewBlocker && !backend.scanning
 
     function open(which) {
         kind = which
@@ -22,6 +24,12 @@ Rectangle {
     }
     function close() { kind = ""; win.focusSurface() }
     function run() {
+        if (canScanAndRun) {
+            backend.scanAndRunQueue()
+            kind = ""
+            win.focusSurface()
+            return
+        }
         if (blockers.length) return
         // Aisle first confirms reviewed AUR packages haven't changed, then the
         // shelf opens when the first step starts.
@@ -32,7 +40,7 @@ Rectangle {
     function review() {
         const which = kind
         kind = ""
-        backend.openReview(which === "update" ? "update" : "install")
+        backend.openReview(which === "update" ? "update-plan" : "install-plan")
     }
 
     // Plans change while the sheet is open (an AUR dependency check finishes).
@@ -140,10 +148,19 @@ Rectangle {
                         required property var modelData
                         Layout.fillWidth: true
                         wrapMode: Text.WordWrap
+                        visible: !(sheet.canScanAndRun && modelData.kind === "review")
                         text: "✗  " + win.blockerText(modelData)
                         color: ui.danger
                         font.pixelSize: 13
                     }
+                }
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    visible: sheet.canScanAndRun
+                    text: qsTr("AUR build files will be scanned locally before installing: %1").arg((sheet.plan.reviews || []).join(", "))
+                    color: ui.warn
+                    font.pixelSize: 13
                 }
 
                 RowLayout {
@@ -153,14 +170,14 @@ Rectangle {
                     HintButton { text: qsTr("Cancel"); key: "Esc"; onClicked: sheet.close() }
                     HintButton {
                         visible: sheet.hasReviewBlocker
-                        text: qsTr("Review now")
+                        text: sheet.kind === "queue" ? qsTr("Read files") : qsTr("Review now")
                         key: "R"
                         onClicked: sheet.review()
                     }
                     HintButton {
                         primary: true
-                        enabled: sheet.blockers.length === 0
-                        text: qsTr("Run")
+                        enabled: sheet.blockers.length === 0 || sheet.canScanAndRun
+                        text: sheet.canScanAndRun ? qsTr("Scan & run") : qsTr("Run")
                         key: "Enter"
                         onClicked: sheet.run()
                     }

@@ -147,14 +147,20 @@ Rectangle {
                     HintButton {
                         id: action
                         primary: !pane.pkg || !pane.pkg.queued
-                        enabled: !backend.runner.running && !!pane.pkg
+                        enabled: !backend.runner.running && !backend.scanning && !!pane.pkg
                                  && (pane.pkg.installed || pane.pkg.source !== "aur" || backend.aurEnabled)
                         key: "Space"
-                        text: !pane.pkg ? "" :
+                        text: backend.scanning ? qsTr("Scanning…") :
+                              !pane.pkg ? "" :
                               pane.pkg.queued === "install" ? qsTr("Don't install") :
                               pane.pkg.queued === "remove" ? qsTr("Keep installed") :
                               pane.pkg.installed ? qsTr("Remove") : qsTr("Install")
-                        onClicked: backend.toggleSelected()
+                        onClicked: {
+                            if (pane.pkg && !pane.pkg.installed && !pane.pkg.queued && pane.pkg.source === "aur" && pane.aur && pane.aur.known)
+                                backend.installSelectedNow()
+                            else
+                                backend.toggleSelected()
+                        }
                     }
                     HintButton {
                         visible: !!pane.aur && pane.aur.known
@@ -178,12 +184,17 @@ Rectangle {
                     font.pixelSize: 13
                     text: {
                         if (!pane.pkg) return ""
+                        if (backend.scanning) return qsTr("Scanning AUR build files before installing…")
+                        if (pane.pkg.queued === "install" && pane.pkg.source === "aur")
+                            return qsTr("Marked to install. Press Enter to scan and run, or R to read the build files.")
                         if (pane.pkg.queued === "install") return qsTr("Marked to install. Press Enter to review and run the queue.")
                         if (pane.pkg.queued === "remove") return qsTr("Marked to remove. Press Enter to review and run the queue.")
                         if (pane.pkg.installed && pane.pkg.update.length)
                             return qsTr("Installed %1. Version %2 is waiting in Updates.").arg(pane.pkg.installedVersion).arg(pane.pkg.update)
                         if (pane.pkg.installed) return qsTr("Installed %1.").arg(pane.pkg.installedVersion)
                         if (pane.pkg.source === "aur" && !backend.aurEnabled) return qsTr("Turn on the AUR (A) to install this.")
+                        if (pane.pkg.source === "aur" && pane.aur && pane.aur.known)
+                            return qsTr("Click Install to scan the build files and install automatically when no red flags are found. Press Space to queue.")
                         return ""
                     }
                 }
