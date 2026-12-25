@@ -181,6 +181,7 @@ screenshots load from the hosts their apps name.
 
 `companion/` is a bar widget for the Omarchy shell: click to open Aisle, a
 badge for pending updates, and an offer to install Aisle when it's missing.
+Aisle syncs its live copy from the bundled one after transactions.
 See `companion/README.md`.
 
 ## Development

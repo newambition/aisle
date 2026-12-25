@@ -70,5 +70,5 @@ The runner emits `stepLaunch`. QML (`ShelfPanel.qml`) creates a `QMLTermWidget` 
 
 ## Related pieces
 
-- `companion/` is an omarchy-shell bar plugin (id `tomgreen.aisle`). The live copy is a *copy* in `~/.config/omarchy/plugins/tomgreen.aisle`; re-copy after editing. Aisle pings it after transactions with `omarchy-shell -q tomgreen.aisle refresh`.
+- `companion/` is an omarchy-shell bar plugin (id `tomgreen.aisle`). The live copy is a *copy* in `~/.config/omarchy/plugins/tomgreen.aisle`; Aisle syncs it from the bundled copy after transactions and pings it with `omarchy-shell -q tomgreen.aisle refresh`.
 - The README holds the user-facing shortcut table and the list of files and hosts Aisle uses. Keep both in sync with `HelpOverlay.qml` and the code.

@@ -97,6 +97,7 @@ public:
         QString runtimeDirectory; // empty: $XDG_RUNTIME_DIR/aisle
         QString settingsPath; // empty: ~/.config/aisle/aisle.conf
         QString cacheDirectory; // empty: ~/.cache/aisle
+        QString companionDirectory; // empty: auto-detect (env or /usr/share/aisle/companion)
         QString language = "en";
         bool readSystem = true; // false in tests, which feed data in
     };
@@ -285,6 +286,7 @@ private:
     QHash<QString, QPair<QString, QString>> installedAur() const;
 
     Options m_options;
+    QString m_companionDirectory;
     SystemSnapshot m_system;
     QVector<AppData> m_apps;
     QString m_appStreamError;

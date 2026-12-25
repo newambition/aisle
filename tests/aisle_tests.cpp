@@ -12,6 +12,7 @@
 #include "appstreamdata.h"
 #include "aur.h"
 #include "cachedfile.h"
+#include "system.h"
 #include "aurscanner.h"
 #include "backend.h"
 #include "catalog.h"
@@ -1428,6 +1429,48 @@ private slots:
         const QSet<QString> full(daKeys.begin(), daKeys.end());
         for (const QString &key : en.keys())
             QVERIFY2(full.contains(key), qPrintable("en-only key missing from da/de: " + key));
+    }
+
+    void syncDirectoryCopiesTree() {
+        QTemporaryDir src, dst;
+        QVERIFY(src.isValid());
+        QVERIFY(dst.isValid());
+        const QString srcPath = src.path();
+        const QString dstPath = dst.path() + "/out";
+        QVERIFY(QDir().mkpath(srcPath + "/sub"));
+        QFile f(srcPath + "/a.txt");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("hello");
+        f.close();
+        QFile f2(srcPath + "/sub/b.txt");
+        QVERIFY(f2.open(QIODevice::WriteOnly));
+        f2.write("world");
+        f2.close();
+
+        QVERIFY(System::syncDirectory(srcPath, dstPath));
+        QVERIFY(QFileInfo::exists(dstPath + "/a.txt"));
+        QVERIFY(QFileInfo::exists(dstPath + "/sub/b.txt"));
+        QFile r(dstPath + "/a.txt");
+        QVERIFY(r.open(QIODevice::ReadOnly));
+        QCOMPARE(r.readAll(), QByteArray("hello"));
+        r.close();
+
+        // Overwrite on re-sync.
+        QFile f3(srcPath + "/a.txt");
+        QVERIFY(f3.open(QIODevice::WriteOnly));
+        f3.write("changed");
+        f3.close();
+        QVERIFY(System::syncDirectory(srcPath, dstPath));
+        QFile r2(dstPath + "/a.txt");
+        QVERIFY(r2.open(QIODevice::ReadOnly));
+        QCOMPARE(r2.readAll(), QByteArray("changed"));
+        r2.close();
+    }
+
+    void syncDirectoryFailsOnMissingSource() {
+        QTemporaryDir dst;
+        QVERIFY(dst.isValid());
+        QVERIFY(!System::syncDirectory("/no/such/path/xyz", dst.path() + "/out"));
     }
 };
 

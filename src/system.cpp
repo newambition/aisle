@@ -120,4 +120,33 @@ QString stateDirectory() {
     return path;
 }
 
+bool syncDirectory(const QString &source, const QString &destination) {
+    QDir src(source);
+    if (!src.exists())
+        return false;
+    if (!QDir().mkpath(destination))
+        return false;
+    const auto entries = src.entryInfoList(QDir::NoDotAndDotDot | QDir::AllEntries);
+    for (const QFileInfo &info : entries) {
+        const QString srcPath = info.absoluteFilePath();
+        const QString dstPath = destination + "/" + info.fileName();
+        if (info.isDir()) {
+            if (!syncDirectory(srcPath, dstPath))
+                return false;
+        } else {
+            QFile::remove(dstPath);
+            if (!QFile::copy(srcPath, dstPath))
+                return false;
+        }
+    }
+    return true;
+}
+
+QString companionPluginDirectory() {
+    QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (base.isEmpty())
+        base = QDir::homePath() + "/.config";
+    return base + "/omarchy/plugins/tomgreen.aisle";
+}
+
 } // namespace System

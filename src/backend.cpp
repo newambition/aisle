@@ -70,7 +70,7 @@ QDateTime modified(const QString &path) {
 } // namespace
 
 Backend::Backend(const Options &options, QObject *parent)
-    : QObject(parent), m_options(options),
+    : QObject(parent), m_options(options), m_companionDirectory(options.companionDirectory),
       // The AUR regenerates its list every few minutes; a copy under six
       // hours old is plenty for browsing. Flathub's changes a few times a day.
       m_aurDump(QUrl("https://aur.archlinux.org/packages-meta-ext-v1.json.gz"),
@@ -85,6 +85,17 @@ Backend::Backend(const Options &options, QObject *parent)
                options.runtimeDirectory.isEmpty() ? System::runtimeDirectory() : options.runtimeDirectory,
                (options.stateDirectory.isEmpty() ? System::stateDirectory() : options.stateDirectory) +
                    "/history.jsonl") {
+    if (m_companionDirectory.isEmpty()) {
+        if (!qEnvironmentVariableIsEmpty("AISLE_COMPANION_DIR"))
+            m_companionDirectory = qEnvironmentVariable("AISLE_COMPANION_DIR");
+        else {
+            const QString candidate = QCoreApplication::applicationDirPath() + "/../share/aisle/companion";
+            if (QDir(candidate).exists())
+                m_companionDirectory = QDir(candidate).absolutePath();
+            else if (QDir("/usr/share/aisle/companion").exists())
+                m_companionDirectory = "/usr/share/aisle/companion";
+        }
+    }
     m_model.setCatalog(&m_catalog);
     m_model.queuedState = [this](int li) { return queuedState(li); };
     m_model.hasUpdate = [this](int li) {
@@ -1321,6 +1332,9 @@ void Backend::onFinished(const QString &kind, bool succeeded) {
             outcome = "unexpected";
     }
     emit notify(outcome, kind);
+    // Keep the companion bar plugin's live copy in sync with the bundled one.
+    if (!m_companionDirectory.isEmpty() && QDir(m_companionDirectory).exists())
+        System::syncDirectory(m_companionDirectory, System::companionPluginDirectory());
     // Tell the companion bar plugin, if it's there, that the count changed.
     const QString shell = m_options.readSystem ? System::findProgram("omarchy-shell") : QString();
     if (!shell.isEmpty())

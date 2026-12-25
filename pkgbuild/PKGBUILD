@@ -23,4 +23,7 @@ package() {
   install -Dm644 LICENSES/MIT-Omarchy-apps.txt "$pkgdir/usr/share/licenses/$pkgname/MIT-Omarchy-apps.txt"
   install -Dm644 "$startdir/aisle.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/aisle.svg"
   install -Dm644 "$startdir/aisle.desktop" "$pkgdir/usr/share/applications/aisle.desktop"
+  # Companion bar plugin: ship a copy so Aisle can keep the live one in sync.
+  install -d "$pkgdir/usr/share/aisle/companion"
+  cp -a "$startdir/../companion/." "$pkgdir/usr/share/aisle/companion/"
 }

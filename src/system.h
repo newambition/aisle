@@ -39,4 +39,12 @@ bool pacmanLocked(const QString &lockFile = "/var/lib/pacman/db.lck");
 QString runtimeDirectory();
 QString stateDirectory();
 
+// Recursively copy every file from source into destination, creating
+// directories as needed and overwriting existing files. Returns false on the
+// first failure. Used to keep the companion plugin's live copy in sync.
+bool syncDirectory(const QString &source, const QString &destination);
+
+// Where the companion bar plugin lives (or should live) in the user's config.
+QString companionPluginDirectory();
+
 } // namespace System
