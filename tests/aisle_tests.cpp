@@ -1401,6 +1401,34 @@ private slots:
                     QVERIFY2(it.value().toObject().contains("other"), qPrintable(name + ": " + it.key()));
         }
     }
+
+    void i18nKeyParity() {
+        // da and de cover every string and must share one key set; en holds only
+        // plural forms, so its keys must be a subset of da/de.
+        auto loadObject = [](const QString &name, QJsonObject &out) -> bool {
+            QFile file(":/i18n/" + name);
+            if (!file.open(QIODevice::ReadOnly)) return false;
+            QJsonParseError error;
+            const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &error);
+            if (error.error != QJsonParseError::NoError) return false;
+            out = doc.object();
+            return true;
+        };
+        QJsonObject da, de, en;
+        QVERIFY(loadObject("da.json", da));
+        QVERIFY(loadObject("de.json", de));
+        QVERIFY(loadObject("en.json", en));
+
+        QStringList daKeys = da.keys();
+        QStringList deKeys = de.keys();
+        daKeys.sort();
+        deKeys.sort();
+        QCOMPARE(daKeys, deKeys);
+
+        const QSet<QString> full(daKeys.begin(), daKeys.end());
+        for (const QString &key : en.keys())
+            QVERIFY2(full.contains(key), qPrintable("en-only key missing from da/de: " + key));
+    }
 };
 
 QTEST_MAIN(AisleTests)

@@ -22,10 +22,11 @@ Checklist of improvements proposed for Aisle. Items are grouped by risk. Tick as
 - [ ] Extract AUR review/scan flow from `Backend` into a controller.
 - [ ] Replace magic strings (kinds, actions) with enums.
 - [ ] Automate companion plugin copy after transactions.
-- [ ] Add i18n key-parity check (da/de/en).
+- [x] Add i18n key-parity check (da/de/en).
 
 ## Tests to add
 
 - [x] Tests for `fetchFiles` concurrency cap and path validation.
 - [x] Tests for scan cache invalidation on fetch error.
 - [x] Tests for `CachedFile` 304 robustness.
+- [x] Tests for i18n key parity (da/de/en).

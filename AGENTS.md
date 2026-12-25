@@ -59,7 +59,7 @@ The runner emits `stepLaunch`. QML (`ShelfPanel.qml`) creates a `QMLTermWidget` 
 - Plans (`queuePlan()` / `updatePlan()`) return blocker/note *kinds* and `AurScanner` returns finding *rule* IDs; QML turns both into text. Keep that split so strings stay translatable.
 - `runQueue()` still requires `m_approved` for every AUR base. `AurScanner` must fail closed on missing `PKGBUILD` or failed file loads, and UI text must never present zero findings (or an AI explanation) as a "safe" or "verified" guarantee. `AiExplainer` output is always rendered as `Text.PlainText`.
 - Single-key shortcuts are disabled while typing (`win.typing` covers the search box and the shelf terminal), so a password can't trigger them. New `Shortcut`s need `enabled: win.keysFree`.
-- Every visible string is `qsTr`/`tr`. `src/i18n/da.json` and `de.json` cover every string; `en.json` holds only plural forms (`%n`/`%Ln` strings). Add translations whenever strings change; `shippedCatalogsAreValid` checks validity, not completeness.
+- Every visible string is `qsTr`/`tr`. `src/i18n/da.json` and `de.json` cover every string; `en.json` holds only plural forms (`%n`/`%Ln` strings). Add translations whenever strings change; `shippedCatalogsAreValid` checks validity, and `i18nKeyParity` checks that da and de share one key set and that en's keys are a subset.
 
 ## Qt Quick lessons from this codebase
 
