@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QProcess>
 #include <QStandardPaths>
 
 #include "system.h"
@@ -13,6 +14,21 @@ constexpr int MaxOutputBytes = 32 * 1024;
 constexpr int TimeoutMs = 60 * 1000;
 
 QString readDefaultAgentFromConfig() {
+    // Prefer Omarchy's own resolver so aliases (agy/antigravity, claude/claude-code)
+    // and the "local" default are handled the same way as `omarchy agent`.
+    const QString omarchy = System::findProgram("omarchy-default-agent");
+    if (!omarchy.isEmpty()) {
+        QProcess proc;
+        proc.start(omarchy, {});
+        if (proc.waitForFinished(5000)) {
+            const QString out = QString::fromUtf8(proc.readAllStandardOutput()).trimmed().toLower();
+            if (!out.isEmpty()) {
+                // "local" means pi backed by a local model; we can't apply the
+                // model overlay here, so fall back to pi's own configured model.
+                return out == "local" ? QString("pi") : out;
+            }
+        }
+    }
     const QString path = QDir::homePath() + "/.config/omarchy/defaults/agent";
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
@@ -144,6 +160,12 @@ AiExplainer::CommandSpec AiExplainer::buildCommand(const QString &backend, const
         spec.backend = "agy";
         spec.program = programPath;
         spec.args = {"--sandbox", "--print", sysPrompt + "\n\n" + userPrompt};
+    } else if (name == QLatin1String("opencode")) {
+        spec.backend = "opencode";
+        spec.program = programPath;
+        // opencode has no print flag; `run` executes one turn and exits.
+        // --standalone avoids depending on the background service.
+        spec.args = {"run", "--auto", "--standalone", sysPrompt + "\n\n" + userPrompt};
     }
     return spec;
 }
