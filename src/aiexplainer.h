@@ -12,10 +12,9 @@
 #include "aur.h"
 #include "aurscanner.h"
 
-// Opt-in, strictly tool-less explanation of AUR build files and static-scan
-// findings. Never invokes permission-bypassing coding agents (`omarchy-agent`,
-// `agy`, `codex`, etc.): only harnesses with verified zero-tool, read-only
-// non-interactive flags (`claude`, `pi`).
+// Opt-in explanation of AUR build files and static-scan findings. Uses the
+// user's default Omarchy agent. Build-file content is fed in clearly marked
+// tags with instructions not to execute anything inside them.
 class AiExplainer : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool available READ available CONSTANT)
@@ -28,7 +27,7 @@ class AiExplainer : public QObject {
 
 public:
     struct CommandSpec {
-        QString backend; // "claude", "pi", or empty if none available
+        QString backend; // agent name, or empty if none available
         QString program;
         QStringList args;
         QByteArray stdinData;
@@ -40,7 +39,7 @@ public:
     bool available() const { return !m_backend.isEmpty(); }
     QString backendName() const { return m_backend; }
     QString defaultAgent() const { return m_defaultAgent; }
-    bool unsupportedDefault() const { return !m_defaultAgent.isEmpty() && m_defaultAgent != m_backend; }
+    bool unsupportedDefault() const { return !m_defaultAgent.isEmpty() && m_backend.isEmpty(); }
     bool busy() const { return m_busy; }
     QString text() const { return m_text; }
     QString error() const { return m_error; }

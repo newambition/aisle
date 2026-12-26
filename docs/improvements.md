@@ -20,7 +20,7 @@ Checklist of improvements proposed for Aisle. Items are grouped by risk. Tick as
 ## Larger refactors
 
 - [x] Extract AUR review/scan flow from `Backend` into a controller.
-- [ ] Replace magic strings (kinds, actions) with enums.
+- [-] Replace magic strings (kinds, actions) with enums. (Not worth it: kinds are QML translation keys at the boundary.)
 - [x] Automate companion plugin copy after transactions.
 - [x] Add i18n key-parity check (da/de/en).
 

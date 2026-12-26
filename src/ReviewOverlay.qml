@@ -307,7 +307,7 @@ Rectangle {
                 color: ui.faint
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
-                text: qsTr("Your default agent (%1) has tool access, so Aisle won't pass untrusted build files to it. Install claude or pi for read-only explanations.").arg(backend.explainer.defaultAgent)
+                text: qsTr("Aisle can't use %1 for explanations.").arg(backend.explainer.defaultAgent)
             }
 
             Flow {

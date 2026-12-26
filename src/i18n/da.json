@@ -338,7 +338,7 @@
   "No obvious red flags found in these build files. Upstream tarballs and compiled binaries aren't scanned.": "Ingen åbenlyse advarsler fundet i disse byggefiler. Upstream-arkiver og kompilerede binære filer scannes ikke.",
   "Asking %1 for a read-only explanation…": "Beder %1 om en skrivebeskyttet forklaring…",
   "AI explanation via %1 (advisory only — read-only, no tool access). Never treat this as approval.": "AI-forklaring via %1 (kun vejledende — skrivebeskyttet, ingen værktøjsadgang). Betragt aldrig dette som godkendelse.",
-  "Your default agent (%1) has tool access, so Aisle won't pass untrusted build files to it. Install claude or pi for read-only explanations.": "Din standardagent (%1) har værktøjsadgang, så Aisle sender ikke upålidelige byggefiler til den. Installer claude eller pi for skrivebeskyttede forklaringer.",
+  "Aisle can't use %1 for explanations.": "Aisle kan ikke bruge %1 til forklaringer.",
   "Stop AI": "Stop AI",
   "Explain with AI": "Forklar med AI",
   "Install anyway": "Installer alligevel",
