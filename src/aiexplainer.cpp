@@ -137,12 +137,13 @@ AiExplainer::CommandSpec AiExplainer::buildCommand(const QString &backend, const
     } else if (name == QLatin1String("codex")) {
         spec.backend = "codex";
         spec.program = programPath;
-        spec.args = {"exec", "-"};
+        spec.args = {"exec", "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only",
+                     "--config", "approval_policy=\"never\"", "--ignore-user-config", "-"};
         spec.stdinData = (sysPrompt + "\n\n" + userPrompt).toUtf8();
     } else if (name == QLatin1String("agy")) {
         spec.backend = "agy";
         spec.program = programPath;
-        spec.args = {"--print", sysPrompt + "\n\n" + userPrompt};
+        spec.args = {"--sandbox", "--print", sysPrompt + "\n\n" + userPrompt};
     }
     return spec;
 }
