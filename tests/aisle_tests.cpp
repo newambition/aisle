@@ -7,6 +7,7 @@
 #include <QTcpSocket>
 #include <QTimer>
 #include <QtTest>
+#include <zlib.h>
 
 #include "aiexplainer.h"
 #include "appstreamdata.h"
@@ -452,6 +453,28 @@ private slots:
         QCOMPARE(p.optDepends, QStringList{"libappindicator"});
         QCOMPARE(p.keywords, QStringList{"markdown"});
         QVERIFY(AurClient::parseMetadata("{}", &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    void aurDumpHandlesEscapesUnknownFieldsAndInvalidJson() {
+        const QByteArray json =
+            "[{\"UnknownObj\":{\"a\":[1,true,false,null]},\"CheckDepends\":[\"check\"],"
+            "\"Name\":\"caf\\u00e9\",\"PackageBase\":\"cafe\",\"Version\":\"1.0-1\","
+            "\"Description\":\"Line1\\n\\\"quoted\\\" \\uD83D\\uDE00\",\"OutOfDate\":1700000000,"
+            "\"MakeDepends\":[\"make\"],\"Maintainer\":null}]";
+        QString error;
+        const QVector<Package> packages = AurClient::parseMetadata(json, &error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(packages.size(), 1);
+        QCOMPARE(packages[0].name, QString::fromUtf8("caf\xc3\xa9"));
+        QCOMPARE(packages[0].description, QString::fromUtf8("Line1\n\"quoted\" \xf0\x9f\x98\x80"));
+        QCOMPARE(packages[0].aur.outOfDate, qint64(1700000000));
+        QCOMPARE(packages[0].aur.makeDepends, (QStringList{"make", "check"}));
+        QVERIFY(packages[0].aur.maintainer.isEmpty());
+
+        QVERIFY(AurClient::parseMetadata("[{\"Name\":\"x\"", &error).isEmpty());
+        QVERIFY(!error.isEmpty());
+        QVERIFY(AurClient::parseMetadata("[] trailing", &error).isEmpty());
         QVERIFY(!error.isEmpty());
     }
 
@@ -1277,6 +1300,65 @@ private slots:
         QCOMPARE(count, 1);
         QVERIFY(result.files.isEmpty());
         QCOMPARE(server.requestedPaths.size(), 0);
+    }
+
+    void snapshotTarGzExtractsSafelyAndOrdersPkgbuildFirst() {
+        auto addTarEntry = [](QByteArray &tar, const QByteArray &name, const QByteArray &body) {
+            QByteArray hdr(512, '\0');
+            QByteArray n = name.left(99);
+            std::copy(n.begin(), n.end(), hdr.begin());
+            const QByteArray mode = "0000644\0";
+            std::copy(mode.begin(), mode.end(), hdr.begin() + 100);
+            const QByteArray sizeOct = QByteArray::number(body.size(), 8).rightJustified(11, '0') + '\0';
+            std::copy(sizeOct.begin(), sizeOct.end(), hdr.begin() + 124);
+            hdr[156] = '0';
+            const QByteArray magic = "ustar\0";
+            std::copy(magic.begin(), magic.end(), hdr.begin() + 257);
+            std::fill(hdr.begin() + 148, hdr.begin() + 156, ' ');
+            unsigned sum = 0;
+            for (unsigned char c : hdr)
+                sum += c;
+            const QByteArray chk = QByteArray::number(sum, 8).rightJustified(6, '0') + '\0' + ' ';
+            std::copy(chk.begin(), chk.end(), hdr.begin() + 148);
+            tar += hdr;
+            tar += body;
+            const qsizetype rem = body.size() % 512;
+            if (rem != 0)
+                tar += QByteArray(512 - rem, '\0');
+        };
+
+        QByteArray tar;
+        addTarEntry(tar, "pkg/.SRCINFO", "pkgbase = pkg\n");
+        addTarEntry(tar, "pkg/../evil", "bad");
+        addTarEntry(tar, "pkg/bin.dat", QByteArray("abc\0def", 7));
+        addTarEntry(tar, "pkg/PKGBUILD", "pkgname=pkg\n");
+        tar += QByteArray(1024, '\0');
+
+        QByteArray gz;
+        z_stream zs{};
+        QCOMPARE(deflateInit2(&zs, Z_DEFAULT_COMPRESSION, Z_DEFLATED, 16 + MAX_WBITS, 8, Z_DEFAULT_STRATEGY), Z_OK);
+        zs.next_in = reinterpret_cast<Bytef *>(tar.data());
+        zs.avail_in = uInt(tar.size());
+        char outBuf[4096];
+        int ret = Z_OK;
+        do {
+            zs.next_out = reinterpret_cast<Bytef *>(outBuf);
+            zs.avail_out = sizeof(outBuf);
+            ret = deflate(&zs, Z_FINISH);
+            gz.append(outBuf, int(sizeof(outBuf) - zs.avail_out));
+        } while (ret == Z_OK);
+        deflateEnd(&zs);
+        QCOMPARE(ret, Z_STREAM_END);
+
+        QVector<ReviewFile> files;
+        QVERIFY(AurClient::parseSnapshotTarGz(gz, &files));
+        QCOMPARE(files.size(), 3);
+        QCOMPARE(files[0].path, QStringLiteral("PKGBUILD"));
+        QCOMPARE(files[1].path, QStringLiteral(".SRCINFO"));
+        QCOMPARE(files[2].path, QStringLiteral("bin.dat"));
+        QVERIFY(files[2].binary);
+
+        QVERIFY(!AurClient::parseSnapshotTarGz("not-gzip", &files));
     }
 
     void fetchFilesCapsConcurrency() {

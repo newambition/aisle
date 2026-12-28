@@ -545,18 +545,24 @@ void Backend::loadAurIndex() {
     m_aurListLoaded = modified(dumpPath);
     m_flathubLoaded = modified(flathubPath);
     m_aurIndexWatcher.setFuture(QtConcurrent::run([dumpPath, flathubPath] {
+        // Flathub's catalogue is a bonus: parse it in parallel with the AUR
+        // dump so it doesn't add to startup wait time.
+        QFuture<QVector<AppData>> flathubFuture;
+        if (QFileInfo::exists(flathubPath)) {
+            flathubFuture = QtConcurrent::run([flathubPath] {
+                QString flathubError;
+                const QByteArray xml = AurClient::gunzipFile(flathubPath, &flathubError);
+                if (!flathubError.isEmpty())
+                    return QVector<AppData>{};
+                return Flathub::parseAppStream(xml, Flathub::iconBase());
+            });
+        }
         AurIndex index;
         const QByteArray json = AurClient::gunzipFile(dumpPath, &index.error);
         if (index.error.isEmpty())
             index.packages = AurClient::parseMetadata(json, &index.error);
-        // Flathub's catalogue is a bonus: without it AUR apps just get no
-        // pictures.
-        QString flathubError;
-        if (QFileInfo::exists(flathubPath)) {
-            const QByteArray xml = AurClient::gunzipFile(flathubPath, &flathubError);
-            if (flathubError.isEmpty())
-                index.flathub = Flathub::parseAppStream(xml, Flathub::iconBase());
-        }
+        if (flathubFuture.isValid())
+            index.flathub = flathubFuture.result();
         return index;
     }));
 }

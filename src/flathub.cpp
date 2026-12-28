@@ -47,7 +47,11 @@ QVector<AppData> parseAppStream(const QByteArray &xml, const QString &iconBase) 
         reader.readNext();
         if (!reader.isStartElement() || reader.name() != QLatin1String("component"))
             continue;
-        const QString type = reader.attributes().value("type").toString();
+        const QStringView type = reader.attributes().value(QLatin1String("type"));
+        if (type != QLatin1String("desktop-application") && type != QLatin1String("desktop")) {
+            reader.skipCurrentElement();
+            continue;
+        }
         AppData app;
         QString stockIcon;
         int depth = 1;
@@ -60,45 +64,63 @@ QVector<AppData> parseAppStream(const QByteArray &xml, const QString &iconBase) 
             if (!reader.isStartElement())
                 continue;
             ++depth;
-            const QString name = reader.name().toString();
-            if (name == "id" && depth == 2) {
+            const QStringView name = reader.name();
+            if (name == QLatin1String("id") && depth == 2) {
                 app.id = reader.readElementText().trimmed();
                 --depth;
-            } else if (name == "name" && depth == 2 && untranslated(reader)) {
-                app.name = reader.readElementText().trimmed();
+            } else if (name == QLatin1String("name") && depth == 2) {
+                if (untranslated(reader))
+                    app.name = reader.readElementText().trimmed();
+                else
+                    reader.skipCurrentElement();
                 --depth;
-            } else if (name == "summary" && depth == 2 && untranslated(reader)) {
-                app.summary = reader.readElementText().trimmed();
+            } else if (name == QLatin1String("summary") && depth == 2) {
+                if (untranslated(reader))
+                    app.summary = reader.readElementText().trimmed();
+                else
+                    reader.skipCurrentElement();
                 --depth;
-            } else if (name == "description" && depth == 2 && untranslated(reader)) {
-                app.description = readDescription(reader);
+            } else if (name == QLatin1String("description") && depth == 2) {
+                if (untranslated(reader))
+                    app.description = readDescription(reader);
+                else
+                    reader.skipCurrentElement();
                 --depth;
-            } else if (name == "project_license") {
+            } else if (name == QLatin1String("project_license")) {
                 app.license = reader.readElementText().trimmed();
                 --depth;
-            } else if (name == "url" && reader.attributes().value("type") == QLatin1String("homepage")) {
+            } else if (name == QLatin1String("url") && reader.attributes().value(QLatin1String("type")) == QLatin1String("homepage")) {
                 app.homepage = reader.readElementText().trimmed();
                 --depth;
-            } else if (name == "category") {
+            } else if (name == QLatin1String("category")) {
                 app.categories << reader.readElementText().trimmed();
                 --depth;
-            } else if (name == "keyword" && untranslated(reader)) {
-                app.keywords << reader.readElementText().trimmed();
+            } else if (name == QLatin1String("keyword")) {
+                if (untranslated(reader))
+                    app.keywords << reader.readElementText().trimmed();
+                else
+                    reader.skipCurrentElement();
                 --depth;
-            } else if (name == "pkgname") {
+            } else if (name == QLatin1String("pkgname")) {
                 app.packages << reader.readElementText().trimmed();
                 --depth;
-            } else if (name == "developer_name" && untranslated(reader)) {
-                app.developer = reader.readElementText().trimmed();
+            } else if (name == QLatin1String("developer_name")) {
+                if (untranslated(reader))
+                    app.developer = reader.readElementText().trimmed();
+                else
+                    reader.skipCurrentElement();
                 --depth;
-            } else if (name == "name" && depth == 3 && app.developer.isEmpty() && untranslated(reader)) {
+            } else if (name == QLatin1String("name") && depth == 3 && app.developer.isEmpty()) {
                 // <developer><name>…</name></developer>
-                app.developer = reader.readElementText().trimmed();
+                if (untranslated(reader))
+                    app.developer = reader.readElementText().trimmed();
+                else
+                    reader.skipCurrentElement();
                 --depth;
-            } else if (name == "icon" && reader.attributes().value("type") == QLatin1String("stock")) {
+            } else if (name == QLatin1String("icon") && reader.attributes().value(QLatin1String("type")) == QLatin1String("stock")) {
                 stockIcon = reader.readElementText().trimmed();
                 --depth;
-            } else if (name == "screenshot") {
+            } else if (name == QLatin1String("screenshot")) {
                 QString source, thumbnail;
                 int thumbWidth = 0;
                 while (!reader.atEnd()) {
@@ -107,8 +129,8 @@ QVector<AppData> parseAppStream(const QByteArray &xml, const QString &iconBase) 
                         break;
                     if (!reader.isStartElement() || reader.name() != QLatin1String("image"))
                         continue;
-                    const bool isSource = reader.attributes().value("type") != QLatin1String("thumbnail");
-                    const int w = reader.attributes().value("width").toInt();
+                    const bool isSource = reader.attributes().value(QLatin1String("type")) != QLatin1String("thumbnail");
+                    const int w = reader.attributes().value(QLatin1String("width")).toInt();
                     const QString url = reader.readElementText().trimmed();
                     if (!url.startsWith("https://") && !url.startsWith("http://"))
                         continue;
@@ -126,10 +148,12 @@ QVector<AppData> parseAppStream(const QByteArray &xml, const QString &iconBase) 
                     app.screenshots << source;
                     app.thumbnails << (thumbnail.isEmpty() ? source : thumbnail);
                 }
+            } else if (name == QLatin1String("releases") || name == QLatin1String("provides") ||
+                       name == QLatin1String("content_rating") || name == QLatin1String("custom")) {
+                reader.skipCurrentElement();
+                --depth;
             }
         }
-        if (type != "desktop-application" && type != "desktop")
-            continue;
         if (app.id.isEmpty() || app.name.isEmpty())
             continue;
         QString id = app.id;

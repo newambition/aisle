@@ -358,10 +358,38 @@ void Catalog::index() {
     }
 }
 
+namespace {
+
+QString stripAurSuffix(const QString &name) {
+    static constexpr QLatin1String suffixes[] = {
+        QLatin1String("-bin"),
+        QLatin1String("-git"),
+        QLatin1String("-appimage"),
+        QLatin1String("-nightly"),
+        QLatin1String("-beta"),
+    };
+    for (const QLatin1String s : suffixes) {
+        if (name.endsWith(s))
+            return name.left(name.size() - s.size());
+    }
+    return name;
+}
+
+} // namespace
+
 void Catalog::mergeAur(const QVector<Package> &aurPackages) {
-    static const QRegularExpression suffix("-(bin|git|appimage|nightly|beta)$");
+    const qsizetype expectedTotal = m_packages.size() + aurPackages.size();
+    m_packages.reserve(expectedTotal);
+    m_listings.reserve(m_listings.size() + aurPackages.size());
+    m_byKey.reserve(expectedTotal);
+    m_byName.reserve(expectedTotal);
+    m_listingOf.reserve(expectedTotal);
+    m_listingIndex.reserve(m_listings.size() + aurPackages.size());
+    m_aurProviders.reserve(m_aurProviders.size() + aurPackages.size() / 4);
+
     for (const Package &incoming : aurPackages) {
-        const int existing = m_byKey.value("aur:" + incoming.name, -1);
+        const QString aurKey = QLatin1String("aur:") + incoming.name;
+        const int existing = m_byKey.value(aurKey, -1);
         if (existing >= 0) {
             Package &p = m_packages[existing];
             const bool hadDetail = p.aur.detailed;
@@ -383,32 +411,34 @@ void Catalog::mergeAur(const QVector<Package> &aurPackages) {
             continue;
         }
         // The repos win over an AUR package of the same name, as in yay.
-        if (m_byKey.contains("repo:" + incoming.name) || m_byKey.contains("omarchy:" + incoming.name))
+        if (m_byKey.contains(QLatin1String("repo:") + incoming.name) ||
+            m_byKey.contains(QLatin1String("omarchy:") + incoming.name))
             continue;
 
         const int packageIndex = m_packages.size();
         m_packages << incoming;
-        m_byKey.insert("aur:" + incoming.name, packageIndex);
+        m_byKey.insert(aurKey, packageIndex);
         for (const QString &provide : incoming.provides)
             m_aurProviders.insert(stripConstraint(provide), packageIndex);
         if (!m_byName.contains(incoming.name))
             m_byName.insert(incoming.name, packageIndex);
 
-        const QString base = QString(incoming.name).remove(suffix);
+        const QString base = stripAurSuffix(incoming.name);
         int target = -1;
-        for (const QString &candidate : {incoming.name, base}) {
-            const int repoIndex = m_byName.value(candidate, -1);
-            if (repoIndex >= 0 && m_packages[repoIndex].source != Source::Aur) {
-                target = m_listingOf.value(repoIndex, -1);
-                break;
-            }
+        const int exactRepo = m_byName.value(incoming.name, -1);
+        if (exactRepo >= 0 && m_packages[exactRepo].source != Source::Aur) {
+            target = m_listingOf.value(exactRepo, -1);
+        } else if (base != incoming.name) {
+            const int baseRepo = m_byName.value(base, -1);
+            if (baseRepo >= 0 && m_packages[baseRepo].source != Source::Aur)
+                target = m_listingOf.value(baseRepo, -1);
         }
         if (target >= 0) {
             m_listings[target].packages << packageIndex;
             m_listings[target].haystack += ' ' + incoming.name.toLower();
             m_listingOf.insert(packageIndex, target);
         } else {
-            addListingForPackage(packageIndex, "aur:");
+            addListingForPackage(packageIndex, QStringLiteral("aur:"));
         }
     }
 }

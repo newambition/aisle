@@ -46,6 +46,7 @@ public:
     static QByteArray gunzipFile(const QString &path, QString *error);
     static QString parseAtomHead(const QByteArray &xml);
     static QStringList parseTreeFiles(const QByteArray &html);
+    static bool parseSnapshotTarGz(const QByteArray &tarGz, QVector<ReviewFile> *files);
 
     // Out of date, orphaned, stale (no change for a year) and few votes, each
     // as {kind, value} for the window to explain.
